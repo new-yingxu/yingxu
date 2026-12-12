@@ -1,0 +1,36 @@
+# 构建上下文是仓库根，只放行容器真正需要的东西
+.git
+.github
+.workbuddy
+.secrets
+**/.env
+**/.env.*
+!**/.env.example
+
+# 与 API 镜像无关的模块
+01-需求与架构设计
+02-前端多端
+03-API网关
+04-后端业务与Agent服务/backend
+06-存储层
+07-AI模型层
+08-测试与安全加固
+09-容器化与CI-CD
+10-部署上架
+11-监控运营与迭代
+12-本地运行
+
+# 通用噪音
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/evidence
+**/tests
+**/target
+*.sqlite
+*.db
+*.log
+README.md
+AGENTS.md
+docker-compose.yml

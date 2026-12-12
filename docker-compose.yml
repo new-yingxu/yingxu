@@ -1,0 +1,62 @@
+# 影序云端服务 · 单机 Docker 部署（阿里云 ECS / 任意 Linux）
+#
+# 首次部署：
+#   cp .env.compose.example .env                 # 填 POSTGRES_PASSWORD、API_PORT
+#   cp 04-后端业务与Agent服务/cloud/.env.production.example \
+#      04-后端业务与Agent服务/cloud/.env.production
+#   docker compose build
+#   docker compose up -d
+#   curl -s localhost:8080/readyz
+#
+# 数据库初始化：db 首次启动时由 /docker-entrypoint-initdb.d 自动跑
+# 06-存储层/init-schema.sh（含 00-roles-compat + 基线 + v2~v16）。
+# 数据已在卷里、只想重新部署 API 时不要删 pgdata。
+
+name: yingxu-cloud
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-yingxu}
+      POSTGRES_USER: ${POSTGRES_USER:-yingxu}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?在 .env 里设置 POSTGRES_PASSWORD}
+      # 中文排序与时间
+      LANG: C.UTF-8
+      TZ: Asia/Shanghai
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./06-存储层/schema:/schema:ro
+      - ./06-存储层/init-schema.sh:/docker-entrypoint-initdb.d/10-init-schema.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-yingxu} -d ${POSTGRES_DB:-yingxu}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    # 不映射 5432 到宿主机：只在 compose 网络内可达
+
+  api:
+    build:
+      context: .
+      dockerfile: 04-后端业务与Agent服务/cloud/Dockerfile
+    image: yingxu-cloud:${IMAGE_TAG:-local}
+    restart: unless-stopped
+    env_file:
+      - 04-后端业务与Agent服务/cloud/.env.production
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-yingxu}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-yingxu}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${API_PORT:-8080}:8080"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  pgdata:

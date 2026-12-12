@@ -6,13 +6,23 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# 运行用户不带 root 权限
+RUN groupadd --system yingxu \
+    && useradd --system --gid yingxu --home-dir /app --shell /usr/sbin/nologin yingxu
+
 # 构建上下文必须是仓库根（COPY 路径含 01~12 编号目录）：
-#   docker build -f 04-后端业务与Agent服务/cloud/Dockerfile .
+#   docker build -f 04-后端业务与Agent服务/cloud/Dockerfile -t yingxu-cloud:<tag> .
 COPY 04-后端业务与Agent服务/cloud/requirements.lock ./requirements.lock
 RUN pip install --no-cache-dir --requirement ./requirements.lock
-COPY 04-后端业务与Agent服务/cloud/app ./app
-COPY 05-中间件与通信/contracts ./contracts
+
+COPY --chown=yingxu:yingxu 04-后端业务与Agent服务/cloud/app ./app
+COPY --chown=yingxu:yingxu 05-中间件与通信/contracts ./contracts
+
+USER yingxu
 
 EXPOSE 8080
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080} --proxy-headers"]
 
+HEALTHCHECK --interval=30s --timeout=3s --start-period=25s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"
+
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080} --proxy-headers --forwarded-allow-ips=*"]
