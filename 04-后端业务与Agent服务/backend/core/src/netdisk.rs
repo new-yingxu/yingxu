@@ -734,7 +734,10 @@ impl Engine {
         // 百度：redirect_uri 必须与控制台登记值一字不差（固定端口），且不支持 PKCE
         let fixed = if p.id == "baidu" {
             let creds = netdisk_baidu::creds().ok_or_else(|| {
-                CoreError::new("NETDISK_NOT_APPROVED", "百度凭证未配置（04-后端业务与Agent服务/backend/.env）")
+                CoreError::new(
+                    "NETDISK_NOT_APPROVED",
+                    "百度凭证未配置（04-后端业务与Agent服务/backend/.env）",
+                )
             })?;
             let port = netdisk_baidu::redirect_port(&creds)?;
             Some((creds, port))
@@ -836,7 +839,10 @@ impl Engine {
         }
         let token = if p.id == "baidu" {
             let creds = netdisk_baidu::creds().ok_or_else(|| {
-                CoreError::new("NETDISK_NOT_APPROVED", "百度凭证未配置（04-后端业务与Agent服务/backend/.env）")
+                CoreError::new(
+                    "NETDISK_NOT_APPROVED",
+                    "百度凭证未配置（04-后端业务与Agent服务/backend/.env）",
+                )
             })?;
             let value = netdisk_baidu::exchange_token(&creds, code)?;
             value["access_token"]
