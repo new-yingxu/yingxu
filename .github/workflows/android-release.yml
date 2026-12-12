@@ -45,32 +45,32 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: source/pnpm-lock.yaml
+          cache-dependency-path: 02-前端多端/mobile/pnpm-lock.yaml
 
       - name: 安装依赖
-        working-directory: source
+        working-directory: 02-前端多端/mobile
         run: pnpm install --frozen-lockfile
 
       - name: 单元测试门禁
-        working-directory: source
+        working-directory: 02-前端多端/mobile
         run: node --test tests/*.test.cjs
 
       - name: Expo prebuild（生成 android 工程）
-        working-directory: source
+        working-directory: 02-前端多端/mobile
         run: npx expo prebuild --platform android --no-install
 
       - name: 改用 debug 签名（无 keystore 的测试包）
-        working-directory: source
+        working-directory: 02-前端多端/mobile
         run: |
           sed -i 's/signingConfig signingConfigs.release/signingConfig signingConfigs.debug/' android/app/build.gradle
           grep -n "signingConfig" android/app/build.gradle
 
       - name: Gradle 构建 apk
-        working-directory: source/android
+        working-directory: 02-前端多端/mobile/android
         run: ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: 归档产物
-        working-directory: source
+        working-directory: 02-前端多端/mobile
         run: |
           VERSION=$(node -e "console.log(require('./app.json').expo.version)")
           OUT="$RUNNER_TEMP/YINGXU-${VERSION}-android-arm64.apk"

@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: backend
+        working-directory: 04-后端业务与Agent服务/backend
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -28,7 +28,7 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: backend -> target
+          workspaces: 04-后端业务与Agent服务/backend -> target
       - name: 格式
         run: cargo fmt --all --check
       - name: Clippy（警告即失败）
@@ -50,11 +50,11 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: desktop-ui/pnpm-lock.yaml
+          cache-dependency-path: 02-前端多端/desktop/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-        working-directory: desktop-ui
+        working-directory: 02-前端多端/desktop
       - run: pnpm build
-        working-directory: desktop-ui
+        working-directory: 02-前端多端/desktop
 
   versions-and-site:
     name: 版本一致性与静态站点检查
@@ -62,15 +62,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: 版本号四处一致
-        run: ./scripts/check-versions.sh
+        run: ./12-本地运行/发布脚本/check-versions.sh
       - name: 站点文件齐全
         run: |
           for f in index.html features.html download.html changelog.html privacy.html support.html \
                    assets/styles.css assets/site.js assets/icon-192.png; do
-            test -f "site/$f" || { echo "缺少 site/$f"; exit 1; }
+            test -f "02-前端多端/site/$f" || { echo "缺少 02-前端多端/site/$f"; exit 1; }
           done
       - name: JS 语法检查
         run: |
-          for f in site/assets/*.js; do node --check "$f"; done
+          for f in 02-前端多端/site/assets/*.js; do node --check "$f"; done
       - name: 安装脚本语法检查
-        run: bash -n scripts/*.sh && python3 -m py_compile scripts/*.py backend/scripts/*.py
+        run: bash -n 12-本地运行/发布脚本/*.sh && python3 -m py_compile 12-本地运行/发布脚本/*.py 12-本地运行/数据校验/*.py
