@@ -25,6 +25,8 @@ services:
       # 中文排序与时间
       LANG: C.UTF-8
       TZ: Asia/Shanghai
+      # init-schema.sh 在容器内从 /schema 读 SQL
+      SCHEMA_DIR: /schema
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./06-存储层/schema:/schema:ro
@@ -44,7 +46,9 @@ services:
     image: yingxu-cloud:${IMAGE_TAG:-local}
     restart: unless-stopped
     env_file:
-      - 04-后端业务与Agent服务/cloud/.env.production
+      # required:false 需要 Compose >= 2.24；文件缺失时用 compose 里的默认值起服务
+      - path: 04-后端业务与Agent服务/cloud/.env.production
+        required: false
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-yingxu}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-yingxu}
     depends_on:

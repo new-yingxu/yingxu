@@ -12,7 +12,9 @@ RUN groupadd --system yingxu \
 
 # 构建上下文必须是仓库根（COPY 路径含 01~12 编号目录）：
 #   docker build -f 04-后端业务与Agent服务/cloud/Dockerfile -t yingxu-cloud:<tag> .
-COPY 04-后端业务与Agent服务/cloud/requirements.lock ./requirements.lock
+# 用 linux.lock（uv 以 x86_64-manylinux2014 平台编译，含 greenlet），
+# 通用 lock 是本地开发用的，两者包集合不同。
+COPY 04-后端业务与Agent服务/cloud/requirements.linux.lock ./requirements.lock
 RUN pip install --no-cache-dir --requirement ./requirements.lock
 
 COPY --chown=yingxu:yingxu 04-后端业务与Agent服务/cloud/app ./app

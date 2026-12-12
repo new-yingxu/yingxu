@@ -1,1 +1,10 @@
 02-前端多端/mobile-snapshot-2026-10-31/** filter=lfs diff=lfs merge=lfs -text
+
+# Linux 服务器上用 Docker 部署：这些文件必须是 LF，CRLF 会让容器里的 sh 报
+# "\r: not found"、SQL 报语法错误。
+*.sh        text eol=lf
+*.sql       text eol=lf
+Dockerfile  text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
+.env*       text eol=lf
