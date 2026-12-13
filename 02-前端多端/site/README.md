@@ -1,5 +1,8 @@
 # 02-前端多端/site · 影序官网与下载分发
 
+自定义域名：**https://yingxu.nanyuai.top**（`CNAME` 文件，GitHub Pages 读取）。
+DNS 需在域名商添加：`yingxu` → CNAME → `new-yingxu.github.io`。
+
 纯静态站点，**零构建、零后端**：直接提交 HTML/CSS/JS，托管到 GitHub Pages 或任意静态托管。
 与桌面应用完全分开构建，互不影响。
 

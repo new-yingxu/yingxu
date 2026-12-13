@@ -11,6 +11,7 @@
 |---|---|
 | 桌面应用 | GitHub CI 打 dmg / nsis，走 Release（见下） |
 | 移动端 | `android-release.yml` 出 apk |
+| 官网 | GitHub Pages，自定义域名 `yingxu.nanyuai.top`（`02-前端多端/site/CNAME`） |
 
 不做云端后端部署：客户端与 Agent 全部在本机运行。
 
