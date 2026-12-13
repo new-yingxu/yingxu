@@ -5,7 +5,7 @@
 | 子目录 | 内容 | 构建 |
 |---|---|---|
 | `backend/` | Rust Cargo workspace：`core/`（本地核心）+ `tauri-host/`（Tauri 宿主、IPC、sidecar 资源） | `cargo test --manifest-path 04-后端业务与Agent服务/backend/Cargo.toml` |
-| `cloud/` | FastAPI 云端服务 + Agent 边界（21 个模块、10 组测试、Dockerfile） | `uvicorn app.main:app --reload` |
+| `cloud/` | FastAPI 服务 + Agent 边界（21 个模块、10 组测试）；**当前不做云端部署，本机 Agent sidecar 仍从这里打包** | `uvicorn app.main:app --reload` |
 
 ## backend/
 
@@ -19,7 +19,6 @@
 - `app/agent_graph.py`、`agent_tools.py`、`local_agent_*.py`：Agent 图、白名单工具与本地端协议。
 - `app/model_provider.py`：模型接入（见 `07-AI模型层/`）。
 - `tests/`：pytest 组。
-- `Dockerfile` 的构建上下文是**仓库根**：`docker build -f 04-后端业务与Agent服务/cloud/Dockerfile .`
 
 ## 数据校验脚本
 

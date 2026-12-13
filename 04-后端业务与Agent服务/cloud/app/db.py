@@ -33,8 +33,8 @@ def build_database(settings: Settings):
             pool_pre_ping=True,
         )
     else:
-        # CloudBase 走 API Key 注入的短连接，默认 1/0；自建 PostgreSQL（阿里云 RDS、
-        # 容器内 postgres）按 DB_POOL_SIZE / DB_MAX_OVERFLOW 放开，否则并发只有 1。
+        # 默认 1/0 是 CloudBase 时代 API Key 短连接的保守值；换成常规 PostgreSQL
+        # 时可用 DB_POOL_SIZE / DB_MAX_OVERFLOW 放开，否则并发上限只有 1。
         engine = create_engine(
             settings.database_url,
             pool_pre_ping=True,

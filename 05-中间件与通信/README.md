@@ -14,5 +14,5 @@
 ## 约束
 
 - 两个 schema 是冻结基线，字段变更前先在 `01-需求与架构设计/团队交接/协议变更请求.md` 提请求，双方确认后再改。
-- 服务端读取顺序：先找 `cloud/contracts/`，不存在则回退到本目录；Dockerfile 直接 `COPY 05-中间件与通信/contracts`。
+- 服务端读取顺序：先找 `cloud/contracts/`，不存在则回退到本目录。
 - sidecar 构建与校验脚本在 `12-本地运行/sidecar构建/`。

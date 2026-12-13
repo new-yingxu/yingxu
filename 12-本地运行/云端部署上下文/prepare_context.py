@@ -12,7 +12,7 @@ def main() -> None:
     if OUTPUT.exists():
         raise SystemExit(f"Refusing to overwrite existing build context: {OUTPUT}; move it aside manually first.")
     OUTPUT.mkdir(parents=True)
-    for name in ("app", "requirements.txt", "requirements.lock", "Dockerfile", ".dockerignore"):
+    for name in ("app", "requirements.txt", "requirements.lock"):
         source = SERVICE / name
         if source.is_dir():
             shutil.copytree(source, OUTPUT / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))

@@ -26,7 +26,3 @@ venv/
 
 # 工作区 agent 数据（本地保留，不入库）
 .workbuddy/
-
-# 生产环境变量模板（示例文件才入库）
-!.env.compose.example
-!**/.env.production.example

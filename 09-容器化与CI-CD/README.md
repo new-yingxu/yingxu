@@ -13,10 +13,9 @@
 
 | 文件 | 说明 |
 |---|---|
-| `04-后端业务与Agent服务/cloud/Dockerfile` | 构建上下文为仓库根：`docker build -f 04-后端业务与Agent服务/cloud/Dockerfile .` |
-| `04-后端业务与Agent服务/cloud/requirements.lock` | 固定依赖，Dockerfile 只装这一份 |
+| `04-后端业务与Agent服务/cloud/requirements.lock` | 固定 Python 依赖（本机 Agent sidecar 打包用） |
 
-本机没有 Docker；真实云端部署走 CloudBase（见 `12-本地运行/云端部署上下文/`）。
+**当前没有容器化部署**：产品方向改为「多端本地软件」，不做云端账号与托管，原先的 Dockerfile / compose / 部署手册已移除。本目录现在只负责 CI 索引。
 
 ## 路径约束
 
