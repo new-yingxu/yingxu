@@ -1,9 +1,8 @@
 """Loopback-only LangGraph Agent sidecar for the desktop installer.
 
-This ASGI entry point is deliberately separate from ``app.main:app``. CloudBase
-continues to host the shared account/sync API; the local sidecar owns model
-requests and typed tool handoff. It must be launched by the desktop host with a
-per-process bearer token and a private SQLite path.
+The product runs fully local: there is no hosted account/sync API any more.
+This ASGI app owns model requests and typed tool handoff, and must be launched by
+the desktop host with a per-process bearer token and a private SQLite path.
 """
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
@@ -114,7 +113,7 @@ def create_local_agent_app(*, settings: Settings | None = None, token: str | Non
             raise RuntimeError("invalid local Agent sidecar configuration")
 
         # Register all SQLAlchemy models before creating the per-user local DB.
-        from . import graph_checkpoints, preset_store, sync_snapshots  # noqa: F401
+        from . import graph_checkpoints  # noqa: F401
 
         engine, session_factory = build_database(resolved)
         if engine is None or engine.dialect.name != "sqlite":

@@ -10,7 +10,7 @@
 |---|---|---|
 | `01-需求与架构设计/` | 功能/技术框架、协作交接、品牌、桌面与移动端文档 | 见 [`01/README.md`](01-需求与架构设计/README.md) |
 | `02-前端多端/` | `desktop/`（Vue3 V2）、`desktop-v1/`（快照）、`mobile/`（Expo）、`mobile-snapshot-2026-10-31/`（快照）、`site/`（官网） | 见 [`02/README.md`](02-前端多端/README.md) |
-| `03-API网关/` | 索引：REST/WS 路由在 `04` 的 `cloud/app/main.py` | — |
+| `03-API网关/` | 索引：本机 IPC 契约在 `04` 的 `tauri-host`，无 HTTP 服务端 | — |
 | `04-后端业务与Agent服务/` | `backend/`（Rust core + tauri-host）、`cloud/`（FastAPI + Agent） | **33 项 Rust 测试通过**；云端 11 个 REST 路由 + WS |
 | `05-中间件与通信/` | `contracts/`：桌面 ↔ 云端共享协议 schema（v1，冻结） | 改动需提协议变更请求 |
 | `06-存储层/` | `schema/`：22 个 SQL 版本文件 | 版本只增不改 |

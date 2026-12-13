@@ -15,8 +15,8 @@
 
 ## cloud/
 
-- `app/main.py`：路由与启动；`CONTRACTS_DIR` 回退到 `05-中间件与通信/contracts/`。
-- `app/agent_graph.py`、`agent_tools.py`、`local_agent_*.py`：Agent 图、白名单工具与本地端协议。
+- 入口是 `app/local_agent_app.py`（loopback sidecar），不再有 HTTP 服务端。
+- `app/local_agent_*.py`、`agent_tools.py`、`model_provider.py`：本地 Agent 运行器、白名单工具与模型接入。
 - `app/model_provider.py`：模型接入（见 `07-AI模型层/`）。
 - `tests/`：pytest 组。
 

@@ -6,9 +6,9 @@
 |---|---|
 | 共享协议 schema（v1，基线已冻结） | `contracts/sync-event-v1.schema.json`、`contracts/agent-proposal-v1.schema.json` |
 | 协议语义与修改规则 | `contracts/README.md` |
-| 服务端校验器 | `04-后端业务与Agent服务/cloud/app/main.py`（Draft 2020-12 Validator） |
+| 协议校验位置 | 本机 Agent 侧 `04-后端业务与Agent服务/cloud/app/local_tool_protocol.py`（JWT + 参数校验） |
 | 本机 Agent sidecar 管道 | `04-后端业务与Agent服务/backend/tauri-host/agent-sidecar/` + `04-后端业务与Agent服务/cloud/app/local_tool_protocol.py` |
-| 会话通道（WS） | `04-后端业务与Agent服务/cloud/app/main.py` |
+| 桌面宿主 ↔ 前端通道 | Tauri IPC（`04-后端业务与Agent服务/backend/tauri-host/src/main.rs`） |
 | 桌面端调用封装 | `02-前端多端/desktop/src/api/contracts.ts`、`tauri.ts`、`local-agent.ts` |
 
 ## 约束

@@ -1,22 +1,19 @@
 # 03-API 网关（索引）
 
-本仓库没有独立的网关进程。对外接口由 FastAPI 服务直接提供，桌面端只做同源转发与鉴权包装。
+**本产品不做云端，没有 HTTP 服务端，也没有 API 网关。**
+
+客户端与后端之间的唯一接口是**桌面宿主进程的 IPC 契约**，运行在本机。
 
 | 能力 | 位置 |
 |---|---|
-| REST 路由（`/v1/*`：账号、同步、Agent 会话、预设） | `04-后端业务与Agent服务/cloud/app/main.py` |
-| Agent 会话 WebSocket | `04-后端业务与Agent服务/cloud/app/main.py`、`agent_graph.py` |
-| 桌面端 API 客户端（24 个模块） | `02-前端多端/desktop/src/api/`，入口 `index.ts` |
-| 云端身份与令牌 | `04-后端业务与Agent服务/cloud/app/auth.py`、`cloudbase_identity.py` |
-| 百度网盘 OAuth 中转 | `04-后端业务与Agent服务/cloud/app/baidu_oauth.py` |
-| 本机 sidecar 工具协议 | `04-后端业务与Agent服务/cloud/app/local_tool_protocol.py` |
+| Tauri IPC 命令（前端调用入口） | `04-后端业务与Agent服务/backend/tauri-host/src/main.rs` |
+| 本地核心对外接口（IPC 语义） | `01-需求与架构设计/桌面端/本地后端-API-v1.md` |
+| 前端调用封装 | `02-前端多端/desktop/src/api/tauri.ts`、`index.ts` |
+| 本机 Agent sidecar 的 loopback 接口 | `04-后端业务与Agent服务/cloud/app/local_agent_app.py`（127.0.0.1 + 进程内 bearer token） |
+| Agent 工具协议 | `04-后端业务与Agent服务/cloud/app/local_tool_protocol.py` |
 
-## 路由清单来源
+## 历史说明
 
-`04-后端业务与Agent服务/cloud/app/main.py` 是唯一真源；OpenAPI 导出在 `01-需求与架构设计/云端与Agent/openapi.json`。
+原 FastAPI 云端服务（`app/main.py` 的 `/v1/*` 路由、CloudBase 网关、WebSocket 会话）已于 2026-12-13 随「只做多端本地软件」的产品方向一并移除。
 
-## 相关测试
-
-`04-后端业务与Agent服务/cloud/tests/` 下的 `test_account_data_http.py`、`test_agent_graph.py`、`test_baidu_oauth.py`。
-
-改动路由必须先看 `01-需求与架构设计/团队交接/协议变更请求.md`。
+改动 IPC 契约前，先看 `01-需求与架构设计/团队交接/协议变更请求.md`。
