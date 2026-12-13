@@ -1,6 +1,5 @@
 //! Native OAuth, per-account keyring, and verified-replica upload dispatch.
 //! Never return provider tokens, callback codes or app secrets to the WebView.
-use crate::cloud_api::CloudApiClient;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -14,10 +13,13 @@ use std::{
 use yingxu_core::{
     Engine,
     baidu::{BaiduHttps, BaiduTransport},
+    netdisk_baidu,
 };
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 const CALLBACK: &str = "http://127.0.0.1:8765/callback";
+// 纯本地运行：网盘凭据按本机固定 owner 存进系统凭据库，不再与任何账号绑定。
+const LOCAL_OWNER: &str = "local-desktop";
 const KEYRING: &str = "app.yingxu.desktop.baidu.v1";
 static PENDING: OnceLock<Mutex<Option<Pending>>> = OnceLock::new();
 static TOKEN_LOCK: Mutex<()> = Mutex::new(());
@@ -200,18 +202,17 @@ fn open_browser(url: &Url) -> Result<(), String> {
         .ok_or("无法打开系统浏览器。".into())
 }
 
-fn active_credentials(owner: &str, api: &CloudApiClient) -> Result<Credentials, String> {
+fn active_credentials(owner: &str) -> Result<Credentials, String> {
     let _lock = TOKEN_LOCK.lock().map_err(|_| "百度凭据状态不可用。")?;
     let credentials = read(owner)?.ok_or("请先连接百度网盘。")?;
     refresh_if_needed(
         credentials,
         |credentials| save(owner, credentials),
         |refresh_token| {
-            api.baidu_broker(
-                "token",
-                Some(&json!({"grant_type":"refresh_token","credential":refresh_token})),
-            )
-            .map_err(|_| "百度授权刷新未完成，请重新连接；不会自动重复刷新。".to_string())
+            let creds =
+                netdisk_baidu::creds().ok_or_else(|| "百度 AppKey 未在本机配置。".to_string())?;
+            netdisk_baidu::refresh_token(&creds, refresh_token)
+                .map_err(|_| "百度授权刷新未完成，请重新连接；不会自动重复刷新。".to_string())
         },
     )
 }
@@ -249,12 +250,7 @@ pub fn handle(
     task_id: Option<&str>,
     confirmed: bool,
 ) -> Result<Value, String> {
-    let api = CloudApiClient::from_embedded_config().map_err(|e| e.to_string())?;
-    let session = api
-        .current_session()
-        .map_err(|e| e.to_string())?
-        .ok_or("请先登录影序账号，再连接个人百度网盘。")?;
-    let owner = &session.owner_id;
+    let owner = LOCAL_OWNER;
     match action {
         "status" => {
             let credentials = read(owner)?;
@@ -271,20 +267,15 @@ pub fn handle(
             if pending.as_ref().is_some_and(|p| p.expires > Instant::now()) {
                 return Err("已有百度授权正在进行，请先完成或等待超时。".into());
             }
-            let config = api
-                .baidu_broker("config", None)
-                .map_err(|_| "百度授权服务尚未配置或部署；需要先配置 CloudBase 服务端。")?;
-            if config["redirectUri"] != CALLBACK {
+            let creds = netdisk_baidu::creds().ok_or(
+                "百度 AppKey / SecretKey 未在本机配置（YINGXU_BAIDU_APPKEY / YINGXU_BAIDU_SECRETKEY）。",
+            )?;
+            if creds.redirect_uri != CALLBACK {
                 return Err("百度回调地址与桌面端不一致。".into());
             }
-            let folder = config["appFolder"]
-                .as_str()
-                .ok_or("百度应用目录未配置。")?
-                .to_owned();
-            let client_id = config["clientId"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .ok_or("百度 AppKey 未配置。")?;
+            let folder = std::env::var("YINGXU_BAIDU_APP_FOLDER")
+                .unwrap_or_else(|_| "/apps/影序".to_string());
+            let client_id = creds.app_key.as_str();
             let listener = TcpListener::bind(("127.0.0.1", 8765))
                 .map_err(|_| "本机授权端口 8765 被占用，请关闭占用它的程序后重试。")?;
             let state = format!("{}{}", yingxu_core::model::id(), yingxu_core::model::id());
@@ -301,7 +292,7 @@ pub fn handle(
             let thread_result = result.clone();
             std::thread::spawn(move || listen(listener, state, thread_result));
             *pending = Some(Pending {
-                owner: owner.clone(),
+                owner: owner.to_string(),
                 folder,
                 expires: Instant::now() + Duration::from_secs(180),
                 result,
@@ -314,7 +305,7 @@ pub fn handle(
                 .lock()
                 .map_err(|_| "授权状态不可用。")?;
             let pending = guard.as_ref().ok_or("没有等待中的百度授权，请重新连接。")?;
-            if pending.owner != *owner {
+            if pending.owner != owner {
                 return Err("授权所属影序账号已变更，请重新连接。".into());
             }
             let outcome = pending
@@ -331,11 +322,8 @@ pub fn handle(
             drop(guard);
             // Consume pending state before exchanging: never replay this code.
             let code = Zeroizing::new(outcome?);
-            let value = api
-                .baidu_broker(
-                    "token",
-                    Some(&json!({"grant_type":"authorization_code","credential":code.as_str()})),
-                )
+            let creds = netdisk_baidu::creds().ok_or("百度 AppKey 未在本机配置。")?;
+            let value = netdisk_baidu::exchange_token(&creds, code.as_str())
                 .map_err(|_| "百度授权换取令牌未完成，请重新连接；不会重复使用本轮授权码。")?;
             let credentials = token_pair(value, folder)?;
             save(owner, &credentials)?;
@@ -351,7 +339,7 @@ pub fn handle(
                 .get_or_init(|| Mutex::new(None))
                 .lock()
                 .map_err(|_| "授权状态不可用。")?;
-            if pending.as_ref().is_some_and(|p| p.owner == *owner) {
+            if pending.as_ref().is_some_and(|p| p.owner == owner) {
                 *pending = None;
             }
             let _lock = TOKEN_LOCK.lock().map_err(|_| "凭据状态不可用。")?;
@@ -415,7 +403,7 @@ pub fn handle(
             {
                 return Err("请先通过原生选择器重新授权备份目录。".into());
             }
-            let credentials = active_credentials(owner, &api)?;
+            let credentials = active_credentials(owner)?;
             let client = BaiduHttps::new().map_err(|e| e.message)?;
             engine
                 .baidu_run(owner, task_id, &credentials.access_token, &client)
@@ -425,7 +413,7 @@ pub fn handle(
             .baidu_cancel(owner, task_id.ok_or("缺少任务编号。")?)
             .map_err(|e| e.message),
         "verifyAccount" => {
-            let credentials = active_credentials(owner, &api)?;
+            let credentials = active_credentials(owner)?;
             let value = BaiduHttps::new()
                 .map_err(|e| e.message)?
                 .call("userinfo", &credentials.access_token, &[], None)

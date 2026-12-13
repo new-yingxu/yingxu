@@ -28,8 +28,6 @@ use yingxu_core::{
 use zeroize::{Zeroize, Zeroizing};
 
 mod baidu;
-mod cloud_api;
-mod cloud_auth;
 
 #[tauri::command]
 async fn baidu_request(
@@ -64,208 +62,6 @@ async fn baidu_request(
     })
     .await
     .map_err(|_| "百度网盘后台操作未完成。".to_string())?
-}
-
-fn exchange_cloudbase_session(
-    client: &cloud_auth::CloudBaseAuthClient,
-    display_name: &str,
-) -> Result<cloud_api::CloudSessionInfo, String> {
-    let token = client
-        .access_token_for_native_exchange()
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| cloud_auth::AuthError::AuthenticationRejected.to_string())?;
-    let api =
-        cloud_api::CloudApiClient::from_embedded_config().map_err(|error| error.to_string())?;
-    api.exchange(&token, display_name)
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-async fn cloudbase_password_sign_in(
-    window: tauri::WebviewWindow,
-    username: String,
-    password: String,
-) -> Result<cloud_api::CloudSessionInfo, String> {
-    let password = Zeroizing::new(password);
-    if window.label() != "main" {
-        return Err("PERMISSION_DENIED".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        let client = cloud_auth::CloudBaseAuthClient::from_embedded_config()
-            .map_err(|error| error.to_string())?;
-        client
-            .password_sign_in(username.trim(), &password)
-            .map_err(|error| error.to_string())?;
-        exchange_cloudbase_session(&client, username.trim())
-    })
-    .await
-    .map_err(|_| cloud_auth::AuthError::ServiceUnavailable.to_string())?
-}
-
-#[tauri::command]
-async fn cloudbase_request_email_code(
-    window: tauri::WebviewWindow,
-    email: String,
-    for_signup: bool,
-) -> Result<cloud_auth::EmailCodeChallenge, String> {
-    if window.label() != "main" {
-        return Err("PERMISSION_DENIED".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        let client = cloud_auth::CloudBaseAuthClient::from_embedded_config()
-            .map_err(|error| error.to_string())?;
-        client
-            .request_email_code(email.trim(), for_signup)
-            .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|_| cloud_auth::AuthError::ServiceUnavailable.to_string())?
-}
-
-#[tauri::command]
-async fn cloudbase_email_code_sign_in(
-    window: tauri::WebviewWindow,
-    email: String,
-    verification_id: String,
-    verification_code: String,
-) -> Result<cloud_api::CloudSessionInfo, String> {
-    let verification_code = Zeroizing::new(verification_code);
-    if window.label() != "main" {
-        return Err("PERMISSION_DENIED".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        let client = cloud_auth::CloudBaseAuthClient::from_embedded_config()
-            .map_err(|error| error.to_string())?;
-        client
-            .email_code_sign_in(email.trim(), verification_id.trim(), &verification_code)
-            .map_err(|error| error.to_string())?;
-        exchange_cloudbase_session(&client, email.trim())
-    })
-    .await
-    .map_err(|_| cloud_auth::AuthError::ServiceUnavailable.to_string())?
-}
-
-#[tauri::command]
-async fn cloudbase_email_code_sign_up(
-    window: tauri::WebviewWindow,
-    email: String,
-    password: String,
-    verification_id: String,
-    verification_code: String,
-) -> Result<cloud_api::CloudSessionInfo, String> {
-    let password = Zeroizing::new(password);
-    let verification_code = Zeroizing::new(verification_code);
-    if window.label() != "main" {
-        return Err("PERMISSION_DENIED".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        let client = cloud_auth::CloudBaseAuthClient::from_embedded_config()
-            .map_err(|error| error.to_string())?;
-        client
-            .email_code_sign_up(
-                email.trim(),
-                &password,
-                verification_id.trim(),
-                &verification_code,
-            )
-            .map_err(|error| error.to_string())?;
-        exchange_cloudbase_session(&client, email.trim())
-    })
-    .await
-    .map_err(|_| cloud_auth::AuthError::ServiceUnavailable.to_string())?
-}
-
-#[tauri::command]
-async fn cloudbase_sign_out(window: tauri::WebviewWindow) -> Result<(), String> {
-    if window.label() != "main" {
-        return Err("PERMISSION_DENIED".into());
-    }
-    tauri::async_runtime::spawn_blocking(|| {
-        match cloud_api::CloudApiClient::from_embedded_config() {
-            Ok(api) => api.logout().map_err(|error| error.to_string())?,
-            Err(cloud_api::CloudApiError::NotConfigured) => {
-                cloud_api::CloudSessionStore::clear(&cloud_api::SystemCloudSessionStore)
-                    .map_err(|error| error.to_string())?
-            }
-            Err(error) => return Err(error.to_string()),
-        }
-        let client = cloud_auth::CloudBaseAuthClient::from_embedded_config()
-            .map_err(|error| error.to_string())?;
-        client.sign_out().map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|_| cloud_auth::AuthError::ServiceUnavailable.to_string())?
-}
-
-#[tauri::command]
-async fn cloud_session_current(
-    window: tauri::WebviewWindow,
-) -> Result<Option<cloud_api::CloudSessionInfo>, String> {
-    if window.label() != "main" {
-        return Err("PERMISSION_DENIED".into());
-    }
-    tauri::async_runtime::spawn_blocking(|| {
-        match cloud_api::CloudApiClient::from_embedded_config() {
-            Ok(api) => api.current_session().map_err(|error| error.to_string()),
-            Err(cloud_api::CloudApiError::NotConfigured) => Ok(None),
-            Err(error) => Err(error.to_string()),
-        }
-    })
-    .await
-    .map_err(|_| cloud_api::CloudApiError::Unavailable.to_string())?
-}
-
-#[tauri::command]
-async fn cloud_api_request(
-    window: tauri::WebviewWindow,
-    method: String,
-    path: String,
-    body: Option<serde_json::Value>,
-) -> Result<serde_json::Value, String> {
-    if window.label() != "main" {
-        return Err("PERMISSION_DENIED".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        let api =
-            cloud_api::CloudApiClient::from_embedded_config().map_err(|error| error.to_string())?;
-        api.request(&method, &path, body.as_ref())
-            .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|_| cloud_api::CloudApiError::Unavailable.to_string())?
-}
-
-#[tauri::command]
-async fn cloud_sync_backup_records(
-    window: tauri::WebviewWindow,
-    app: tauri::AppHandle,
-) -> Result<serde_json::Value, String> {
-    if window.label() != "main" {
-        return Err("PERMISSION_DENIED".into());
-    }
-    let engine = app.state::<HostState>().engine.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let request = |method: &str, params: serde_json::Value| Request {
-            request_id: format!("cloud-sync-{method}"), version: PROTOCOL_VERSION, method: method.into(), params,
-        };
-        let outbox = engine.dispatch(request("sync.outbox", serde_json::json!({"afterSequence":0,"limit":100})));
-        if !outbox.ok { return Err(outbox.error.map(|e| e.to_string()).unwrap_or_else(|| "本地同步队列读取失败。".into())); }
-        let events = outbox.data.unwrap_or_else(|| serde_json::Value::Array(vec![]));
-        let Some(mut list) = events.as_array().cloned() else { return Err("本地同步队列格式无效。".into()); };
-        if list.is_empty() { return Ok(serde_json::json!({"sent":0,"acknowledged":0})); }
-        let through_sequence = list.iter().filter_map(|event| event.get("sequence").and_then(|v| v.as_i64())).max()
-            .ok_or_else(|| "同步队列序号无效。".to_owned())?;
-        let api = cloud_api::CloudApiClient::from_embedded_config().map_err(|error| error.to_string())?;
-        let session = api.current_session().map_err(|error| error.to_string())?.ok_or_else(|| cloud_api::CloudApiError::Unauthenticated.to_string())?;
-        for event in &mut list {
-            let Some(object) = event.as_object_mut() else { return Err("本地同步事件格式无效。".into()); };
-            object.insert("deviceId".into(), serde_json::Value::String(session.device_id.clone()));
-        }
-        api.request("POST", "/v1/sync/events", Some(&serde_json::json!({"events":list}))).map_err(|error| error.to_string())?;
-        let ack = engine.dispatch(request("sync.ack", serde_json::json!({"throughSequence":through_sequence})));
-        if !ack.ok { return Err(ack.error.map(|e| e.to_string()).unwrap_or_else(|| "云端已接收，但本地队列确认失败；下次会安全重试。".into())); }
-        Ok(serde_json::json!({"sent":list.len(),"acknowledged":ack.data.and_then(|v| v.get("acknowledged").and_then(|n| n.as_u64())).unwrap_or(0)}))
-    }).await.map_err(|_| cloud_api::CloudApiError::Unavailable.to_string())?
 }
 
 struct HostState {
@@ -713,15 +509,24 @@ fn read_signing_key_file() -> Option<String> {
 
 fn write_signing_key_file(pem: &str) -> Result<(), CoreError> {
     let path = local_agent_signing_key_path().ok_or_else(|| {
-        CoreError::new("LOCAL_AGENT_KEYSTORE_UNAVAILABLE", "无法定位本机 Agent 数据目录")
+        CoreError::new(
+            "LOCAL_AGENT_KEYSTORE_UNAVAILABLE",
+            "无法定位本机 Agent 数据目录",
+        )
     })?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|_| {
-            CoreError::new("LOCAL_AGENT_KEYSTORE_UNAVAILABLE", "无法创建本机 Agent 数据目录")
+            CoreError::new(
+                "LOCAL_AGENT_KEYSTORE_UNAVAILABLE",
+                "无法创建本机 Agent 数据目录",
+            )
         })?;
     }
     std::fs::write(&path, pem).map_err(|_| {
-        CoreError::new("LOCAL_AGENT_KEYSTORE_UNAVAILABLE", "无法保存本机 Agent 密钥文件")
+        CoreError::new(
+            "LOCAL_AGENT_KEYSTORE_UNAVAILABLE",
+            "无法保存本机 Agent 密钥文件",
+        )
     })
 }
 
@@ -740,8 +545,9 @@ fn stable_agent_signing_key() -> Result<String, CoreError> {
             return Ok(key);
         }
         use rsa::pkcs8::EncodePrivateKey;
-        let key = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 2048)
-            .map_err(|_| CoreError::new("LOCAL_AGENT_KEY_CREATE_FAILED", "本机 Agent 密钥生成失败"))?;
+        let key = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 2048).map_err(|_| {
+            CoreError::new("LOCAL_AGENT_KEY_CREATE_FAILED", "本机 Agent 密钥生成失败")
+        })?;
         let pem = key
             .to_pkcs8_pem(rsa::pkcs8::LineEnding::LF)
             .map_err(|_| {
@@ -1494,83 +1300,6 @@ async fn backend_request(
             error: Some(CoreError::new("BACKGROUND_TASK_FAILED", e)),
         },
     }
-}
-
-fn auth_core_error(error: cloud_auth::AuthError) -> CoreError {
-    let code = match error {
-        cloud_auth::AuthError::NotConfigured => "CLOUD_AUTH_NOT_CONFIGURED",
-        cloud_auth::AuthError::Unauthenticated => "CLOUD_AUTH_REQUIRED",
-        cloud_auth::AuthError::InvalidInput => "INVALID_ACCOUNT_INPUT",
-        cloud_auth::AuthError::AuthenticationRejected => "ACCOUNT_CHANGE_REJECTED",
-        cloud_auth::AuthError::ServiceUnavailable => "ACCOUNT_SERVICE_UNAVAILABLE",
-        cloud_auth::AuthError::SecureStoreUnavailable => "ACCOUNT_CREDENTIAL_STORE_UNAVAILABLE",
-        cloud_auth::AuthError::InvalidConfiguration
-        | cloud_auth::AuthError::InvalidEndpoint
-        | cloud_auth::AuthError::InvalidResponse => "ACCOUNT_SERVICE_ERROR",
-    };
-    CoreError::new(code, error.public_message())
-}
-
-fn require_main_window(window: &tauri::WebviewWindow) -> Result<(), CoreError> {
-    if window.label() != "main" {
-        return Err(CoreError::new(
-            "PERMISSION_DENIED",
-            "仅主窗口可修改影序账号信息",
-        ));
-    }
-    Ok(())
-}
-
-#[tauri::command]
-async fn cloudbase_request_account_change_code(
-    window: tauri::WebviewWindow,
-) -> Result<(), CoreError> {
-    require_main_window(&window)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let client =
-            cloud_auth::CloudBaseAuthClient::from_embedded_config().map_err(auth_core_error)?;
-        client.reauthenticate("email_code").map_err(auth_core_error)
-    })
-    .await
-    .map_err(|_| CoreError::new("BACKGROUND_TASK_FAILED", "账户验证邮件发送失败"))?
-}
-
-#[tauri::command]
-async fn cloudbase_update_account_username(
-    window: tauri::WebviewWindow,
-    username: String,
-) -> Result<(), CoreError> {
-    require_main_window(&window)?;
-    let username = Zeroizing::new(username);
-    tauri::async_runtime::spawn_blocking(move || {
-        let client =
-            cloud_auth::CloudBaseAuthClient::from_embedded_config().map_err(auth_core_error)?;
-        client.update_username(&username).map_err(auth_core_error)
-    })
-    .await
-    .map_err(|_| CoreError::new("BACKGROUND_TASK_FAILED", "账户用户名更新失败"))?
-}
-
-#[tauri::command]
-async fn cloudbase_update_account_password(
-    window: tauri::WebviewWindow,
-    old_password: String,
-    new_password: String,
-    verification_code: String,
-) -> Result<(), CoreError> {
-    require_main_window(&window)?;
-    let old_password = Zeroizing::new(old_password);
-    let new_password = Zeroizing::new(new_password);
-    let verification_code = Zeroizing::new(verification_code);
-    tauri::async_runtime::spawn_blocking(move || {
-        let client =
-            cloud_auth::CloudBaseAuthClient::from_embedded_config().map_err(auth_core_error)?;
-        client
-            .update_password(&old_password, &new_password, &verification_code)
-            .map_err(auth_core_error)
-    })
-    .await
-    .map_err(|_| CoreError::new("BACKGROUND_TASK_FAILED", "账户密码更新失败"))?
 }
 
 #[tauri::command]
@@ -2363,18 +2092,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             select_directory,
             backend_request,
-            cloudbase_password_sign_in,
-            cloudbase_request_email_code,
-            cloudbase_email_code_sign_in,
-            cloudbase_email_code_sign_up,
-            cloudbase_sign_out,
-            cloud_session_current,
-            cloud_api_request,
             baidu_request,
-            cloud_sync_backup_records,
-            cloudbase_request_account_change_code,
-            cloudbase_update_account_username,
-            cloudbase_update_account_password,
             agent_local_status,
             agent_local_models,
             agent_model_provider_config,

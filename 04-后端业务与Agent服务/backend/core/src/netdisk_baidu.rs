@@ -111,6 +111,38 @@ pub fn exchange_token(c: &Creds, code: &str) -> CoreResult<Value> {
     Ok(v)
 }
 
+/// 用 refresh_token 换新的 access_token（GET，官方口径）。返回原始 JSON。
+pub fn refresh_token(c: &Creds, refresh_token: &str) -> CoreResult<Value> {
+    let url = format!(
+        "{TOKEN_ENDPOINT}?grant_type=refresh_token&refresh_token={}&client_id={}&client_secret={}",
+        enc(refresh_token),
+        enc(&c.app_key),
+        enc(&c.secret_key)
+    );
+    let resp = http_request("GET", &url, None, &[], None)?;
+    let v: Value = serde_json::from_slice(&resp.body).map_err(|_| {
+        CoreError::new(
+            "NETDISK_BAD_RESPONSE",
+            format!(
+                "refresh 响应不是 JSON（HTTP {}）：{}",
+                resp.status,
+                truncate(&resp.body)
+            ),
+        )
+    })?;
+    if resp.status != 200 || v.get("access_token").is_none() {
+        let desc = v["error_description"]
+            .as_str()
+            .or_else(|| v["error"].as_str())
+            .unwrap_or("未知错误");
+        return Err(CoreError::new(
+            "NETDISK_AUTH_FAILED",
+            format!("刷新 token 失败（HTTP {}）：{desc}", resp.status),
+        ));
+    }
+    Ok(v)
+}
+
 /// 百度 `errno` → 统一错误码。0 / 缺 errno 都算成功。
 fn check_errno(v: &Value) -> CoreResult<()> {
     let errno = v.get("errno").and_then(|e| e.as_i64());
