@@ -55,16 +55,16 @@ pub fn creds() -> Option<Creds> {
     if let (Ok(app_key), Ok(secret_key)) = (
         std::env::var("YINGXU_BAIDU_APPKEY"),
         std::env::var("YINGXU_BAIDU_SECRETKEY"),
-    ) {
-        if !app_key.is_empty() && !secret_key.is_empty() {
-            let redirect_uri = std::env::var("YINGXU_BAIDU_REDIRECT_URI")
-                .unwrap_or_else(|_| "http://127.0.0.1:8765/callback".into());
-            return Some(Creds {
-                app_key,
-                secret_key,
-                redirect_uri,
-            });
-        }
+    ) && !app_key.is_empty()
+        && !secret_key.is_empty()
+    {
+        let redirect_uri = std::env::var("YINGXU_BAIDU_REDIRECT_URI")
+            .unwrap_or_else(|_| "http://127.0.0.1:8765/callback".into());
+        return Some(Creds {
+            app_key,
+            secret_key,
+            redirect_uri,
+        });
     }
     BUNDLED.get().cloned()
 }
