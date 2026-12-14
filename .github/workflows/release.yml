@@ -136,7 +136,7 @@ jobs:
           set -euo pipefail
           gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 \
             || gh release create "$TAG" --repo "$REPO" --draft --prerelease \
-                 --title "影序桌面版 $TAG（未签名测试版）" --generate-notes
+                 --title "影序桌面版 ${TAG}（未签名测试版）" --generate-notes
           gh release upload "$TAG" "${{ steps.artifact.outputs.dmg }}" --repo "$REPO" --clobber
           if [[ -n "${{ steps.artifact.outputs.updater }}" ]]; then
             gh release upload "$TAG" \
