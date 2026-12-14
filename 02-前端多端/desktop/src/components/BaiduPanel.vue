@@ -4,7 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 
 type Task = { taskId:string; localPath:string; remotePath:string; bytes:number; sha256:string; state:string; error?:string; chunksDone:number; chunksTotal:number; verifiedRemote:boolean; verification?:string; speedBytesPerSecond?:number; remainingSeconds?:number }
 type Replica = { id:string; path:string; bytes?:number; sha256:string }
-type Status = { authorized:boolean; expiresAt?:number; appFolder?:string }
+type Status = { authorized:boolean; expiresAt?:number; appFolder?:string; appUsage?:string; appUsageLabel?:string; appUsageLimit?:number; credentialsReady?:boolean; credentialsBundled?:boolean }
 const native = isTauri()
 const status = ref<Status>({authorized:false})
 const tasks = ref<Task[]>([])
@@ -92,6 +92,14 @@ onUnmounted(()=>{mounted=false;if(timer)clearTimeout(timer);if(progressTimer)cle
   <div class="baidu-panel">
     <div class="baidu-header"><div><b>百度网盘</b><small>{{ native ? (status.authorized ? `已连接${accountName?' · '+accountName:''}` : '尚未连接个人百度网盘') : '请在影序桌面端连接个人百度网盘' }}</small></div><span class="state-pill" :class="status.authorized?'success':'queued'">{{ status.authorized?'已连接':'待连接' }}</span></div>
     <p class="baidu-note">先完成本地备份校验，再上传所选副本。影像直接发送至你的百度网盘；本地原件保留。</p>
+    <p v-if="native" class="baidu-note baidu-usage">
+      应用用途：<b>{{ status.appUsageLabel || '个人使用' }}</b><span v-if="(status.appUsageLimit || 0) > 0">（最多 {{ status.appUsageLimit }} 位用户授权）</span>
+      · 上传目录 <code>{{ status.appFolder || '/apps/影序YINGXU桌面' }}</code>
+      · 应用凭证 <b>{{ status.credentialsReady ? '已内置' : '未内置' }}</b>
+    </p>
+    <p v-if="native && status.credentialsReady === false" class="baidu-error" role="alert">
+      当前安装包没有内置百度网盘应用凭证，连接与上传暂不可用。源码构建请放 12-本地运行/配置/baidu-app.json 后重新打包；正式包由 CI 的 BAIDU_APPKEY / BAIDU_SECRETKEY secrets 注入。
+    </p>
     <div class="baidu-buttons"><button class="secondary-button compact" :disabled="!native||busy||waiting||running" @click="connect">{{ waiting?'等待浏览器授权…':status.authorized?'重新授权':'连接百度网盘' }}</button><button v-if="status.authorized" class="secondary-button compact" :disabled="busy||running" @click="verifyAccount">核对账号</button><button v-if="status.authorized" class="text-button" :disabled="busy||running||waiting" @click="disconnectConfirm=true">断开连接</button></div>
     <p v-if="message" class="baidu-message" role="status">{{ message }}</p><p v-if="error" class="baidu-error" role="alert">{{ error }}</p>
     <template v-if="status.authorized">
@@ -106,5 +114,5 @@ onUnmounted(()=>{mounted=false;if(timer)clearTimeout(timer);if(progressTimer)cle
 </template>
 
 <style scoped>
-.baidu-panel{min-width:0;padding:8px 0}.baidu-header{display:flex;gap:12px;align-items:center;justify-content:space-between}.baidu-header>div{display:grid;gap:6px;min-width:0}.baidu-header small,.baidu-note,.baidu-message,.baidu-task small{color:var(--muted);font-size:12px;line-height:1.6}.baidu-note{margin:12px 0}.baidu-buttons{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}.baidu-error{color:#a44235;font-size:12px;overflow-wrap:anywhere;line-height:1.6}.baidu-message{overflow-wrap:anywhere}.baidu-select{display:grid;gap:7px;margin:14px 0;font-size:12px}.baidu-select select{max-width:100%;width:100%;min-width:0}.baidu-confirm{background:var(--page);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:14px;min-width:0}.baidu-confirm dl{display:grid;grid-template-columns:85px minmax(0,1fr);gap:8px;font-size:12px;line-height:1.6}.baidu-confirm dd{margin:0;overflow-wrap:anywhere}.baidu-confirm dt{color:var(--muted)}.baidu-confirm p{font-size:12px;line-height:1.6}.baidu-tasks h4{font-size:13px;margin-bottom:4px}.baidu-task{display:grid;gap:7px;border-top:1px solid var(--line);padding:14px 0;font-size:12px}.baidu-path{overflow-wrap:anywhere;word-break:break-word;line-height:1.6}.baidu-task progress{width:100%;height:8px;accent-color:var(--green)}.baidu-task .baidu-buttons{margin:0}@media(max-width:800px){.baidu-confirm dl{grid-template-columns:1fr}.baidu-confirm dt{margin-top:4px}}
+.baidu-panel{min-width:0;padding:8px 0}.baidu-header{display:flex;gap:12px;align-items:center;justify-content:space-between}.baidu-header>div{display:grid;gap:6px;min-width:0}.baidu-header small,.baidu-note,.baidu-message,.baidu-task small{color:var(--muted);font-size:12px;line-height:1.6}.baidu-note{margin:12px 0}.baidu-usage{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;background:var(--page);border:1px solid var(--line);border-radius:10px;padding:8px 10px}.baidu-usage code{font-size:11px;overflow-wrap:anywhere}.baidu-buttons{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}.baidu-error{color:#a44235;font-size:12px;overflow-wrap:anywhere;line-height:1.6}.baidu-message{overflow-wrap:anywhere}.baidu-select{display:grid;gap:7px;margin:14px 0;font-size:12px}.baidu-select select{max-width:100%;width:100%;min-width:0}.baidu-confirm{background:var(--page);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:14px;min-width:0}.baidu-confirm dl{display:grid;grid-template-columns:85px minmax(0,1fr);gap:8px;font-size:12px;line-height:1.6}.baidu-confirm dd{margin:0;overflow-wrap:anywhere}.baidu-confirm dt{color:var(--muted)}.baidu-confirm p{font-size:12px;line-height:1.6}.baidu-tasks h4{font-size:13px;margin-bottom:4px}.baidu-task{display:grid;gap:7px;border-top:1px solid var(--line);padding:14px 0;font-size:12px}.baidu-path{overflow-wrap:anywhere;word-break:break-word;line-height:1.6}.baidu-task progress{width:100%;height:8px;accent-color:var(--green)}.baidu-task .baidu-buttons{margin:0}@media(max-width:800px){.baidu-confirm dl{grid-template-columns:1fr}.baidu-confirm dt{margin-top:4px}}
 </style>

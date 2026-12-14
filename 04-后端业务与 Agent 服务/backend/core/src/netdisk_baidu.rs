@@ -1,7 +1,9 @@
 //! 百度网盘 xpan 真实对接（「个人使用」应用，2026-10-26 起可用）。
 //!
-//! 凭证只从环境变量读取（CLI 启动时装载 `backend/.env`），**绝不写进仓库**：
-//! `YINGXU_BAIDU_APPKEY / SECRETKEY / REDIRECT_URI`。没配 → 视为资质未获批。
+//! 凭证来源两处，环境变量优先（便于本机联调）：
+//! `YINGXU_BAIDU_APPKEY / SECRETKEY / REDIRECT_URI`，否则用安装包里内置的
+//! `baidu-app.json`（由构建脚本注入，见 `set_bundled_creds`）。两者都没有 →
+//! 视为资质未获批，UI 显示「应用凭证未内置」。**凭证绝不写进仓库**。
 //!
 //! 流程（官方 xpan 三段式）：
 //!   1. precreate  —— 声明文件与分块 MD5，拿 `uploadid`
@@ -13,6 +15,7 @@ use md5::{Digest, Md5};
 use serde_json::Value;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::OnceLock;
 
 const AUTH_ENDPOINT: &str = "https://openapi.baidu.com/oauth/2.0/authorize";
 const TOKEN_ENDPOINT: &str = "https://openapi.baidu.com/oauth/2.0/token";
@@ -32,20 +35,38 @@ pub struct Creds {
     pub redirect_uri: String,
 }
 
-/// 凭证是否已配置。没配 → provider 保持「未获批」。
-pub fn creds() -> Option<Creds> {
-    let app_key = std::env::var("YINGXU_BAIDU_APPKEY").ok()?;
-    let secret_key = std::env::var("YINGXU_BAIDU_SECRETKEY").ok()?;
-    let redirect_uri = std::env::var("YINGXU_BAIDU_REDIRECT_URI")
-        .unwrap_or_else(|_| "http://127.0.0.1:8765/callback".into());
-    if app_key.is_empty() || secret_key.is_empty() {
-        return None;
+/// 安装包内置的凭证。启动时由宿主从 `baidu-app.json` 装入，之后只读。
+static BUNDLED: OnceLock<Creds> = OnceLock::new();
+
+/// 由宿主在启动时写入内置凭证；重复调用以第一次为准。
+pub fn set_bundled_creds(creds: Creds) {
+    if !creds.app_key.trim().is_empty() && !creds.secret_key.trim().is_empty() {
+        let _ = BUNDLED.set(creds);
     }
-    Some(Creds {
-        app_key,
-        secret_key,
-        redirect_uri,
-    })
+}
+
+/// 体内置凭证是否已装载（UI 用它区分「未内置」与「未授权」）。
+pub fn bundled_creds_ready() -> bool {
+    BUNDLED.get().is_some()
+}
+
+/// 凭证是否已配置。环境变量优先，其次安装包内置。没配 → provider 保持「未获批」。
+pub fn creds() -> Option<Creds> {
+    if let (Ok(app_key), Ok(secret_key)) = (
+        std::env::var("YINGXU_BAIDU_APPKEY"),
+        std::env::var("YINGXU_BAIDU_SECRETKEY"),
+    ) {
+        if !app_key.is_empty() && !secret_key.is_empty() {
+            let redirect_uri = std::env::var("YINGXU_BAIDU_REDIRECT_URI")
+                .unwrap_or_else(|_| "http://127.0.0.1:8765/callback".into());
+            return Some(Creds {
+                app_key,
+                secret_key,
+                redirect_uri,
+            });
+        }
+    }
+    BUNDLED.get().cloned()
 }
 
 /// 授权页 URL。百度 OAuth 不支持 PKCE，靠 `state` 防-CSRF + client_secret 换 token。

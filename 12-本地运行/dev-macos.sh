@@ -40,7 +40,10 @@ case "${1:-build}" in
       echo "缺少 Mac Agent 资源：$AGENT" >&2
       exit 1
     }
-    config="$(python3 -c 'import json,sys; print(json.dumps({"bundle":{"resources":{sys.argv[1]+"/":"agent-sidecar/yingxu-local-agent/"}}}))' "$AGENT")"
+    # 内置百度网盘应用凭证：有真实配置文件就用它，没有则用仓库占位文件（空值=未内置）。
+    BAIDU_CONF="$ROOT/12-本地运行/配置/baidu-app.json"
+    [[ -f "$BAIDU_CONF" ]] || BAIDU_CONF="$HOST/baidu-app.json"
+    config="$(python3 -c 'import json,sys; print(json.dumps({"bundle":{"resources":{sys.argv[1]+"/":"agent-sidecar/yingxu-local-agent/",sys.argv[2]:"baidu-app.json"}}}))' "$AGENT" "$BAIDU_CONF")"
     pnpm dlx @tauri-apps/cli@2.12.4 build --target aarch64-apple-darwin --bundles app \
       --config "$config"
     built="$TARGET/aarch64-apple-darwin/release/bundle/macos/影序.app"

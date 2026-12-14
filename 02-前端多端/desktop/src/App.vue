@@ -320,6 +320,8 @@ const dashboardBaiduStatus = computed(() => {
   if (dashboardBaiduError.value) return { label: "状态暂不可读", detail: dashboardBaiduError.value, tone: "failed" };
   const provider = dashboardBaiduProvider.value;
   if (!provider) return { label: "尚未连接", detail: "当前没有可用的百度网盘授权记录。", tone: "queued" };
+  if (!provider.credentialsBundled)
+    return { label: "应用凭证未内置", detail: "当前安装包未内置百度网盘应用凭证，连接与上传暂不可用。", tone: "failed" };
   if (provider.approval !== "approved" || !provider.realUploadAvailable)
     return { label: "上传暂未开放", detail: "需先满足百度网盘官方应用权限要求。", tone: "queued" };
   return provider.authorized

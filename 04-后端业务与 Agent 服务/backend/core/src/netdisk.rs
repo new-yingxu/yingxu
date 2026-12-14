@@ -79,7 +79,7 @@ fn require_runnable(p: &Provider) -> CoreResult<()> {
     };
     if !approved {
         let why = if p.id == "baidu" {
-            "凭证未配置（需要 04-后端业务与 Agent 服务/backend/.env 里的 YINGXU_BAIDU_APPKEY/SECRETKEY）"
+            "百度网盘应用凭证未配置：安装包未内置 baidu-app.json，且环境变量 YINGXU_BAIDU_APPKEY/SECRETKEY 为空"
         } else {
             "开放平台应用资质未获批"
         };
@@ -721,7 +721,12 @@ impl Engine {
                         "authEndpoint":p.auth_endpoint,"scopes":p.scopes,
                         "maxChunkBytes":p.max_chunk,"authorized":connected,
                         "realUploadAvailable":available,
-                        "tokenStorage":"system_credential_store"
+                        "tokenStorage":"system_credential_store",
+                        // 开放平台「应用用途」：本项目按个人使用创建，限 10 个用户授权。
+                        "appUsage":"individual",
+                        "appUsageLabel":"个人使用",
+                        "appUsageLimit":10,
+                        "credentialsBundled":p.id == "baidu" && netdisk_baidu::bundled_creds_ready(),
                     })
                 })
                 .collect::<Vec<_>>()
@@ -736,7 +741,7 @@ impl Engine {
             let creds = netdisk_baidu::creds().ok_or_else(|| {
                 CoreError::new(
                     "NETDISK_NOT_APPROVED",
-                    "百度凭证未配置（04-后端业务与 Agent 服务/backend/.env）",
+                    "百度网盘应用凭证未内置（重新构建安装包，或设置 YINGXU_BAIDU_APPKEY/SECRETKEY）",
                 )
             })?;
             let port = netdisk_baidu::redirect_port(&creds)?;
@@ -841,7 +846,7 @@ impl Engine {
             let creds = netdisk_baidu::creds().ok_or_else(|| {
                 CoreError::new(
                     "NETDISK_NOT_APPROVED",
-                    "百度凭证未配置（04-后端业务与 Agent 服务/backend/.env）",
+                    "百度网盘应用凭证未内置（重新构建安装包，或设置 YINGXU_BAIDU_APPKEY/SECRETKEY）",
                 )
             })?;
             let value = netdisk_baidu::exchange_token(&creds, code)?;

@@ -361,7 +361,7 @@ export type AppApi = DesktopApi & {
 export interface SkippedFile { relative: string; reason: string; detail?: string | null }
 export interface ScanReport { skipped: SkippedFile[]; skippedTotal: number; skippedTruncated: boolean; scanned: number }
 export interface IndexResult { files: number; changed: number; skippedCount?: number; skipped?: SkippedFile[] }
-export interface NetdiskProvider { id: string; display: string; approval: string; authorized: boolean; realUploadAvailable: boolean }
+export interface NetdiskProvider { id: string; display: string; approval: string; authorized: boolean; realUploadAvailable: boolean; appUsage?: string; appUsageLabel?: string; appUsageLimit?: number; credentialsBundled?: boolean }
 export interface NetdiskTask { taskId: string; provider: string; name: string; bytes: number; state: string; verifiedRemote: boolean; chunksDone: number; chunksTotal: number; error?: { code: string; message?: string } | string | null }
 export interface NetdiskApi {
   providers(): Promise<NetdiskProvider[]>;

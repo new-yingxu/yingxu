@@ -210,7 +210,7 @@ fn active_credentials(owner: &str) -> Result<Credentials, String> {
         |credentials| save(owner, credentials),
         |refresh_token| {
             let creds =
-                netdisk_baidu::creds().ok_or_else(|| "百度 AppKey 未在本机配置。".to_string())?;
+                netdisk_baidu::creds().ok_or_else(|| "百度网盘应用凭证未内置。".to_string())?;
             netdisk_baidu::refresh_token(&creds, refresh_token)
                 .map_err(|_| "百度授权刷新未完成，请重新连接；不会自动重复刷新。".to_string())
         },
@@ -254,10 +254,18 @@ pub fn handle(
     match action {
         "status" => {
             let credentials = read(owner)?;
-            Ok(
-                json!({"authorized":credentials.as_ref().is_some_and(|c|!c.refresh_uncertain),
-            "expiresAt":credentials.as_ref().map(|c|c.expires_at),"appFolder":credentials.as_ref().map(|c|c.app_folder.clone()),"tokenStorage":"system_keyring"}),
-            )
+            Ok(json!({
+                "authorized":credentials.as_ref().is_some_and(|c|!c.refresh_uncertain),
+                "expiresAt":credentials.as_ref().map(|c|c.expires_at),
+                "appFolder":credentials.as_ref().map(|c|c.app_folder.clone()).or(Some(netdisk_baidu::REMOTE_DIR.to_string())),
+                "tokenStorage":"system_keyring",
+                // 开放平台应用用途固定为「个人使用」（限 10 个用户授权）。
+                "appUsage":"individual",
+                "appUsageLabel":"个人使用",
+                "appUsageLimit":10,
+                "credentialsReady":netdisk_baidu::creds().is_some(),
+                "credentialsBundled":netdisk_baidu::bundled_creds_ready()
+            }))
         }
         "beginAuth" => {
             let mut pending = PENDING
@@ -268,7 +276,7 @@ pub fn handle(
                 return Err("已有百度授权正在进行，请先完成或等待超时。".into());
             }
             let creds = netdisk_baidu::creds().ok_or(
-                "百度 AppKey / SecretKey 未在本机配置（YINGXU_BAIDU_APPKEY / YINGXU_BAIDU_SECRETKEY）。",
+                "百度网盘应用凭证未内置：重新构建安装包，或设置 YINGXU_BAIDU_APPKEY / YINGXU_BAIDU_SECRETKEY。",
             )?;
             if creds.redirect_uri != CALLBACK {
                 return Err("百度回调地址与桌面端不一致。".into());

@@ -27,7 +27,8 @@
     "homepage": "https://yingxu.nanyuai.top/",
     "active": true,
     "resources": [
-      "agent-sidecar/yingxu-local-agent/"
+      "agent-sidecar/yingxu-local-agent/",
+      "baidu-app.json"
     ],
     "targets": [
       "dmg",

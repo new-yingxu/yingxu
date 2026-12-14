@@ -4,7 +4,7 @@ use std::{
     collections::{HashMap, HashSet},
     io::{BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex, OnceLock,
@@ -25,6 +25,7 @@ use tauri_plugin_updater::UpdaterExt;
 use yingxu_core::{
     CoreError, Engine,
     api::{PROTOCOL_VERSION, Reply, Request},
+    netdisk_baidu,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -435,6 +436,43 @@ async fn agent_model_provider_config(
             _ => Err(CoreError::new("INVALID_MODEL_ACTION", "模型配置操作无效")),
         }
     }).await.map_err(|_| CoreError::new("BACKGROUND_TASK_FAILED", "模型配置操作失败"))?
+}
+
+/// 解析 `baidu-app.json`。空值视为「未内置」，避免把占位文件当成有效凭证。
+fn parse_baidu_creds(path: &Path) -> Option<netdisk_baidu::Creds> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let app_key = value.get("app_key")?.as_str()?.trim().to_string();
+    let secret_key = value.get("secret_key")?.as_str()?.trim().to_string();
+    if app_key.is_empty() || secret_key.is_empty() {
+        return None;
+    }
+    let redirect_uri = value
+        .get("redirect_uri")
+        .and_then(|item| item.as_str())
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .unwrap_or("http://127.0.0.1:8765/callback")
+        .to_string();
+    Some(netdisk_baidu::Creds {
+        app_key,
+        secret_key,
+        redirect_uri,
+    })
+}
+
+/// 装载内置的百度网盘应用凭证：随包 Resources → 本机开发配置 → 仓库占位文件。
+fn load_bundled_baidu_creds(app: &tauri::AppHandle) {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(path) = app.path().resolve("baidu-app.json", BaseDirectory::Resource) {
+        candidates.push(path);
+    }
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    candidates.push(manifest.join("../../../12-本地运行/配置/baidu-app.json"));
+    candidates.push(manifest.join("baidu-app.json"));
+    if let Some(creds) = candidates.iter().find_map(|path| parse_baidu_creds(path)) {
+        netdisk_baidu::set_bundled_creds(creds);
+    }
 }
 
 fn local_agent_executable(app: &tauri::AppHandle) -> Result<PathBuf, CoreError> {
@@ -2215,6 +2253,8 @@ fn main() {
                 .build(),
         )
         .setup(|app| {
+            // 内置的百度网盘应用凭证要在任何 netdisk 调用前装载。
+            load_bundled_baidu_creds(app.handle());
             // 引擎初始化失败不能 panic：panic 对 GUI 程序用户不可见（表现为"闪退"）。
             let root = match app.path().app_data_dir() {
                 Ok(root) => root,

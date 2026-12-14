@@ -96,6 +96,22 @@ jobs:
       - name: 安装 Tauri CLI
         run: npm install -g @tauri-apps/cli@2
 
+      - name: 注入内置百度网盘应用凭证
+        env:
+          BAIDU_APPKEY: ${{ secrets.BAIDU_APPKEY }}
+          BAIDU_SECRETKEY: ${{ secrets.BAIDU_SECRETKEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          path = pathlib.Path(os.environ["PROJECT_PATH"]) / "baidu-app.json"
+          data = json.loads(path.read_text(encoding="utf-8"))
+          data["app_key"] = os.environ.get("BAIDU_APPKEY", "").strip()
+          data["secret_key"] = os.environ.get("BAIDU_SECRETKEY", "").strip()
+          path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          ready = bool(data["app_key"] and data["secret_key"])
+          print("内置凭证:", "已注入" if ready else "未配置（secrets 缺失，更新通道不含网盘）")
+          PY
+
       - name: 打包 dmg 与 updater 包（ad-hoc 签名 + 更新包私钥签名）
         working-directory: ${{ env.PROJECT_PATH }}
         env:
@@ -188,6 +204,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: 04-后端业务与 Agent 服务/backend/tauri-host -> target
+      - name: 注入内置百度网盘应用凭证
+        shell: pwsh
+        env:
+          BAIDU_APPKEY: ${{ secrets.BAIDU_APPKEY }}
+          BAIDU_SECRETKEY: ${{ secrets.BAIDU_SECRETKEY }}
+        run: |
+          python -c "import json,os,pathlib; p=pathlib.Path(os.environ['PROJECT_PATH'])/'baidu-app.json'; d=json.loads(p.read_text(encoding='utf-8')); d['app_key']=os.environ.get('BAIDU_APPKEY','').strip(); d['secret_key']=os.environ.get('BAIDU_SECRETKEY','').strip(); p.write_text(json.dumps(d,ensure_ascii=False,indent=2)+chr(10),encoding='utf-8'); print('内置凭证:', '已注入' if d['app_key'] and d['secret_key'] else '未配置')"
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

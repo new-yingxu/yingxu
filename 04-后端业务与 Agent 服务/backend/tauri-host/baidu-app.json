@@ -1,0 +1,8 @@
+{
+  "_说明": "占位文件。真实凭证由构建时注入：本机放 12-本地运行/配置/baidu-app.json，CI 由 BAIDU_APPKEY / BAIDU_SECRETKEY secrets 生成。留空则是「未内置」，界面会提示未配置。",
+  "app_usage": "individual",
+  "app_key": "",
+  "secret_key": "",
+  "redirect_uri": "http://127.0.0.1:8765/callback",
+  "app_name": "影序YINGXU桌面"
+}
