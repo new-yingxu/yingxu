@@ -53,8 +53,8 @@ import {
 } from "./api/backup-state";
 import { formatBytes } from "./api/format";
 import type { RawJob } from "./api/format";
-import { checkForUpdates, currentAppVersion, openReleaseUrl } from "./api/version-updates";
-import type { UpdateCheckResult } from "./api/version-updates";
+import { checkForUpdates, checkNativeUpdate, currentAppVersion, installNativeUpdate, openReleaseUrl, releasesPageUrl, restartApp } from "./api/version-updates";
+import type { InstallProgress, UpdateCheckResult } from "./api/version-updates";
 import {
   applyLibraryPage,
   canLoadNextPage,
@@ -137,6 +137,21 @@ const updateCheckBusy = ref(false);
 const updateCheckResult = ref<UpdateCheckResult | null>(null);
 const updateCheckError = ref("");
 const updateCheckedAt = ref("");
+const updateInstallSupported = ref(false);
+const updateInstallBusy = ref(false);
+const updateInstallPhase = ref<"idle" | "downloading" | "installing" | "installed">("idle");
+const updateProgress = ref<{ downloaded: number; total: number | null }>({ downloaded: 0, total: null });
+const updatePercent = computed(() => {
+  const total = updateProgress.value.total;
+  if (!total || total <= 0) return 0;
+  return Math.min(100, Math.round((updateProgress.value.downloaded / total) * 100));
+});
+const updateProgressText = computed(() => {
+  const { downloaded, total } = updateProgress.value;
+  const mb = (value: number) => `${(value / 1024 / 1024).toFixed(1)} MB`;
+  if (!total || total <= 0) return `已下载 ${mb(downloaded)}`;
+  return `已下载 ${mb(downloaded)} / ${mb(total)} · ${updatePercent.value}%`;
+});
 const operationBusy = ref(false);
 const analysis = ref<MediaAnalysis | null>(null);
 const analysisTitle = ref("");
@@ -301,7 +316,6 @@ const dashboardBaiduCounts = computed(() => ({
 }));
 const dashboardBaiduStatus = computed(() => {
   if (!api.netdisk) return { label: "当前版本不可用", detail: "当前运行环境未提供原生网盘服务。", tone: "failed" };
-  if (!canUseBaidu.value) return { label: "登录后连接", detail: "登录影序账号后可查看授权和上传任务。", tone: "queued" };
   if (dashboardBaiduLoading.value && !dashboardBaiduProvider.value) return { label: "正在读取", detail: "正在读取百度网盘授权状态。", tone: "queued" };
   if (dashboardBaiduError.value) return { label: "状态暂不可读", detail: dashboardBaiduError.value, tone: "failed" };
   const provider = dashboardBaiduProvider.value;
@@ -547,10 +561,30 @@ async function runAction(action: () => Promise<void>) {
   }
 }
 async function checkAppUpdates() {
-  if (updateCheckBusy.value) return;
+  if (updateCheckBusy.value || updateInstallBusy.value) return;
   updateCheckBusy.value = true;
   updateCheckError.value = "";
+  updateInstallPhase.value = "idle";
+  updateProgress.value = { downloaded: 0, total: null };
   try {
+    const native = await checkNativeUpdate();
+    updateInstallSupported.value = native.supported;
+    if (native.supported) {
+      const version = await currentAppVersion();
+      appVersion.value = version;
+      updateCheckResult.value = native.update
+        ? {
+            kind: "available",
+            currentVersion: native.update.current || version,
+            latestVersion: native.update.version,
+            releaseUrl: releasesPageUrl,
+            downloadUrl: null,
+            notes: native.update.body ?? "",
+          }
+        : { kind: "up-to-date", currentVersion: version, latestVersion: version };
+      updateCheckedAt.value = new Date().toLocaleString();
+      return;
+    }
     const result = await checkForUpdates();
     appVersion.value = result.currentVersion;
     updateCheckResult.value = result;
@@ -561,11 +595,40 @@ async function checkAppUpdates() {
     updateCheckBusy.value = false;
   }
 }
+async function installAppUpdate() {
+  if (updateInstallBusy.value) return;
+  updateInstallBusy.value = true;
+  updateCheckError.value = "";
+  updateInstallPhase.value = "downloading";
+  updateProgress.value = { downloaded: 0, total: null };
+  try {
+    await installNativeUpdate((progress: InstallProgress) => {
+      if (progress.phase === "downloading") {
+        updateProgress.value = { downloaded: progress.downloaded, total: progress.total };
+        return;
+      }
+      updateInstallPhase.value = progress.phase;
+    });
+    updateInstallPhase.value = "installed";
+  } catch (error) {
+    updateInstallPhase.value = "idle";
+    updateCheckError.value = error instanceof Error ? error.message : "更新下载失败，请稍后重试。";
+  } finally {
+    updateInstallBusy.value = false;
+  }
+}
+async function restartToUpdate() {
+  try {
+    await restartApp();
+  } catch (error) {
+    showError(error);
+  }
+}
 async function openAppUpdate() {
   const result = updateCheckResult.value;
   if (result?.kind !== "available") return;
   try {
-    await openReleaseUrl(result.downloadUrl || result.releaseUrl);
+    await openReleaseUrl(result.releaseUrl);
   } catch (error) {
     showError(error);
   }
@@ -3259,11 +3322,32 @@ function baiduTaskStateLabel(state: string) {
                     </template>
                     <template v-else>
                       <b>发现新版本 {{ updateCheckResult.latestVersion }}</b>
-                      <span>{{ updateCheckResult.notes || '新版本已发布，可前往 GitHub Releases 查看说明与下载文件。' }}</span>
-                      <button class="primary-button" @click="openAppUpdate">{{ updateCheckResult.downloadUrl ? '下载桌面更新' : '查看版本与下载' }} <ArrowRight :size="14" /></button>
+                      <span>{{ updateCheckResult.notes || '新版本已发布，安装包会在下载后校验签名。' }}</span>
+                      <div v-if="updateInstallPhase === 'downloading'" class="update-progress" role="status">
+                        <div class="progress-line"><i :style="{ width: `${updatePercent}%` }"></i></div>
+                        <small>{{ updateProgressText }}</small>
+                      </div>
+                      <small v-else-if="updateInstallPhase === 'installing'">正在校验并安装更新包，请勿退出影序…</small>
+                      <small v-else-if="updateInstallPhase === 'installed'" class="update-installed">更新已安装，重启影序后生效。</small>
+                      <div class="update-actions">
+                        <button
+                          v-if="updateInstallSupported && updateInstallPhase !== 'installed'"
+                          class="primary-button"
+                          :disabled="updateInstallBusy"
+                          @click="installAppUpdate"
+                        >{{ updateInstallBusy ? '正在下载安装…' : '立即下载并安装' }}</button>
+                        <button
+                          v-if="updateInstallPhase === 'installed'"
+                          class="primary-button"
+                          @click="restartToUpdate"
+                        >立即重启并应用</button>
+                        <button class="text-button" :disabled="updateInstallBusy" @click="openAppUpdate">
+                          打开发布页 <ArrowRight :size="13" />
+                        </button>
+                      </div>
                     </template>
                   </div>
-                  <p v-else class="update-hint">检查时只读取公开版本信息，不会自动下载或替换应用。</p>
+                  <p v-else class="update-hint">检查时只读取签名清单；下载安装需你点击确认，装完再重启生效。</p>
                   <small v-if="updateCheckedAt" class="update-timestamp">上次检查：{{ updateCheckedAt }}</small>
                 </section>
                 <section id="privacy" class="panel settings-section">

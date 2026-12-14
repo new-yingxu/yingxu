@@ -1,5 +1,6 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import appPackage from "../../package.json";
 
 const RELEASES_API = "https://api.github.com/repos/new-yingxu/yingxu/releases?per_page=30";
@@ -152,3 +153,60 @@ export async function openReleaseUrl(url: string): Promise<void> {
 }
 
 export const releasesPageUrl = RELEASES_PAGE;
+
+/** Tauri updater 清单里的一条更新，来自 GitHub Releases 的 latest.json。 */
+export interface NativeUpdateInfo {
+  current: string;
+  version: string;
+  body: string | null;
+  date: string | null;
+  target: string;
+}
+
+export type InstallPhase = "downloading" | "installing" | "installed";
+
+export interface InstallProgress {
+  phase: InstallPhase;
+  downloaded: number;
+  total: number | null;
+}
+
+export type NativeUpdateCheck =
+  | { supported: false }
+  | { supported: true; update: NativeUpdateInfo | null };
+
+/**
+ * 走原生 updater 检查更新：签名清单由 Tauri 侧校验，浏览器环境或旧包会返回 supported: false。
+ * 出错必须抛给调用方，不能静默退化成「已是最新」。
+ */
+export async function checkNativeUpdate(): Promise<NativeUpdateCheck> {
+  if (!isTauri()) return { supported: false };
+  try {
+    const update = await invoke<NativeUpdateInfo | null>("update_check");
+    return { supported: true, update };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    // 未启用 updater 的旧包会报命令不存在，此时降级为发布页检查。
+    if (/update_check|not allowed|not found/i.test(message)) return { supported: false };
+    throw new Error(message.replace(/^Error:\s*/, ""));
+  }
+}
+
+/** 下载并安装更新包；进度通过原生 update://progress 事件回传。 */
+export async function installNativeUpdate(onProgress: (progress: InstallProgress) => void): Promise<void> {
+  if (!isTauri()) throw new Error("当前环境不支持应用内更新。");
+  const unlisten = await listen<InstallProgress>("update://progress", (event) => onProgress(event.payload));
+  try {
+    await invoke("update_install");
+  } catch (error) {
+    throw new Error((error instanceof Error ? error.message : String(error)).replace(/^Error:\s*/, ""));
+  } finally {
+    unlisten();
+  }
+}
+
+/** 更新安装完成后重启到新版本。 */
+export async function restartApp(): Promise<void> {
+  if (!isTauri()) return;
+  await invoke("restart_app");
+}

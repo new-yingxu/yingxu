@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "影序",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "identifier": "app.yingxu.desktop.next",
   "build": {
     "devUrl": "http://127.0.0.1:5173",
@@ -45,7 +45,7 @@
     "category": "Photography",
     "shortDescription": "本地影像备份与整理",
     "longDescription": "影序：本地优先的影像备份、校验、整理与检索工具。原片只读，副本逐文件校验 SHA-256。",
-    "createUpdaterArtifacts": false,
+    "createUpdaterArtifacts": true,
     "macOS": {
       "minimumSystemVersion": "11.0",
       "signingIdentity": "-"
@@ -58,6 +58,17 @@
           "English"
         ],
         "displayLanguageSelector": false
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDAwNEE2REI4QzBDNjZFQ0IKUldUTGJzYkF1RzFLQUs3ZVJ4RWFZVkU4R2gxWjdPTnV2Q3JBQVN4UGhwWGpsd0NiamRUdjlUalkK",
+      "endpoints": [
+        "https://github.com/new-yingxu/yingxu/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

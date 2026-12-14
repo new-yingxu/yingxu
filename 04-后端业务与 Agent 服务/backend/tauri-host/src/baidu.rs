@@ -306,7 +306,7 @@ pub fn handle(
                 .map_err(|_| "授权状态不可用。")?;
             let pending = guard.as_ref().ok_or("没有等待中的百度授权，请重新连接。")?;
             if pending.owner != owner {
-                return Err("授权所属影序账号已变更，请重新连接。".into());
+                return Err("授权所属会话已变更，请重新连接。".into());
             }
             let outcome = pending
                 .result

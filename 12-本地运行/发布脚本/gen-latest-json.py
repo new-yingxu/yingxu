@@ -9,10 +9,10 @@
         --tag v0.2.0-draft.1 \
         --out release-out
 
-latest.json 采用 Tauri updater 的字段形状（version/pub_date/platforms），
-但当前**没有签名密钥**，`signature` 一律留空 —— 应用内更新尚未启用，
-不要把它当成已可用的自动更新通道。官网的下载信息来自 GitHub Releases API，
-latest.json 只是为后续更新预留的清单。
+latest.json 采用 Tauri updater 的字段形状（version/pub_date/platforms）。
+如果产物旁边存在同名 `.sig`（Tauri 用私钥签出的 minisign 签名），
+就把签名写进 `platforms[target].signature` 并置 `updater_enabled: true`，
+应用内自动更新依赖这份签名校验；缺少 `.sig` 时该平台不会进入更新通道。
 """
 import argparse
 import hashlib
@@ -35,6 +35,10 @@ ARCH_HINTS = [
     (("x86_64", "x64", "amd64"), "darwin-x86_64"),
 ]
 
+# updater 只能安装「更新包」，不能拿 dmg/msi 直接替换：
+# macOS 用 .app.tar.gz，Windows 用 NSIS 的 -setup.exe。按这个顺序优先入库。
+UPDATER_SUFFIXES = (".app.tar.gz", "-setup.exe")
+
 
 def narrow_targets(name, targets):
     lower = name.lower()
@@ -50,6 +54,15 @@ def sha256(path):
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def read_signature(path):
+    """读取 Tauri 生成的 minisign 签名（<产物名>.sig）。"""
+    sig = path.with_name(path.name + ".sig")
+    if not sig.is_file():
+        return None
+    text = sig.read_text(encoding="utf-8").strip()
+    return text or None
 
 
 def main():
@@ -72,33 +85,42 @@ def main():
     if not files:
         sys.exit(f"没有在 {art} 找到可发布的安装包（.dmg/.exe/.msi/.apk）")
 
-    assets, sums = [], []
+    assets, sums, signatures = [], [], {}
     for p in files:
         digest = sha256(p)
         url = f"https://github.com/{args.repo}/releases/download/{args.tag}/{p.name}"
         assets.append({"name": p.name, "bytes": p.stat().st_size, "sha256": digest, "url": url})
         sums.append(f"{digest}  {p.name}")
+        signatures[p.name] = read_signature(p)
+
+    def updater_rank(asset):
+        name = asset["name"].lower()
+        for index, suffix in enumerate(UPDATER_SUFFIXES):
+            if name.endswith(suffix):
+                return index
+        return len(UPDATER_SUFFIXES)
 
     platforms = {}
-    for a in assets:
+    # 带签名的更新包优先：先按 updater 包顺序遍历，没有签名时才退回 dmg/exe。
+    for a in sorted(assets, key=updater_rank):
         lower = a["name"].lower()
+        signature = signatures.get(a["name"]) or ""
         for suffix, targets in SUFFIX_MAP:
             if lower.endswith(suffix.lower()):
                 for t in narrow_targets(a["name"], targets):
-                    # 同名同平台只留第一个（dmg 优先于 tar.gz）
-                    platforms.setdefault(t, {
-                        "url": a["url"],
-                        "signature": "",
-                        "sha256": a["sha256"],
-                    })
+                    entry = {"url": a["url"], "signature": signature, "sha256": a["sha256"]}
+                    current = platforms.get(t)
+                    if current is None or (not current["signature"] and entry["signature"]):
+                        platforms[t] = entry
                 break
 
+    signed = any(entry["signature"] for entry in platforms.values())
     manifest = {
         "version": args.version,
         "pub_date": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "notes": "见 Release 页面「发布说明」与 SHA256SUMS",
-        "signature_status": "unsigned",
-        "updater_enabled": False,
+        "signature_status": "signed" if signed else "unsigned",
+        "updater_enabled": signed,
         "platforms": platforms,
         "assets": assets,
     }

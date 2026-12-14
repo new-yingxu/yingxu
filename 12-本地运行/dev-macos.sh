@@ -20,6 +20,17 @@ case "${1:-build}" in
     if [[ -z "${SDKROOT:-}" && -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ]]; then
       export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
     fi
+    # createUpdaterArtifacts 已开启：没有私钥就出不了签名更新包，构建会直接失败。
+    # 私钥放在已 gitignore 的 12-本地运行/配置/updater/，CI 用 TAURI_SIGNING_PRIVATE_KEY secret。
+    SIGN_KEY="$ROOT/12-本地运行/配置/updater/yingxu-updater.key"
+    if [[ -f "$SIGN_KEY" && -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+      export TAURI_SIGNING_PRIVATE_KEY="$SIGN_KEY"
+      export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}"
+    fi
+    [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]] || {
+      echo "缺少更新签名私钥（$SIGN_KEY），无法生成可自动更新的安装包。" >&2
+      exit 1
+    }
     cd "$ROOT/02-前端多端/desktop"
     pnpm build
     cd "$HOST"

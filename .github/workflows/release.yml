@@ -96,9 +96,12 @@ jobs:
       - name: 安装 Tauri CLI
         run: npm install -g @tauri-apps/cli@2
 
-      - name: 打包 dmg（ad-hoc 签名）
+      - name: 打包 dmg 与 updater 包（ad-hoc 签名 + 更新包私钥签名）
         working-directory: ${{ env.PROJECT_PATH }}
-        run: tauri build --target aarch64-apple-darwin --bundles dmg
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: tauri build --target aarch64-apple-darwin --bundles dmg,app
 
       - name: 改为 ASCII 文件名
         # Tauri 用 productName（影序）命名 dmg，而 gh / Releases API 会剥掉非 ASCII 字符，
@@ -115,6 +118,16 @@ jobs:
           echo "原名: $(basename "$SRC")"
           echo "上传名: $(basename "$OUT")"
           shasum -a 256 "$OUT"
+          # updater 包（.app.tar.gz + 同名 .sig）：应用内自动更新只认这两个文件
+          UPD=$(ls "${PROJECT_PATH}"/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz 2>/dev/null | head -1 || true)
+          if [[ -n "$UPD" ]]; then
+            cp "$UPD" "${RUNNER_TEMP}/yingxu_${VERSION}_aarch64.app.tar.gz"
+            cp "${UPD}.sig" "${RUNNER_TEMP}/yingxu_${VERSION}_aarch64.app.tar.gz.sig"
+            echo "updater=${RUNNER_TEMP}/yingxu_${VERSION}_aarch64.app.tar.gz" >> "$GITHUB_OUTPUT"
+            echo "updater 包: $(basename "$UPD") + .sig"
+          else
+            echo "::warning::没有找到 .app.tar.gz，本次发布不进入自动更新通道"
+          fi
 
       - name: 上传到 Release（不存在则建草稿）
         env:
@@ -125,6 +138,12 @@ jobs:
             || gh release create "$TAG" --repo "$REPO" --draft --prerelease \
                  --title "影序桌面版 $TAG（未签名测试版）" --generate-notes
           gh release upload "$TAG" "${{ steps.artifact.outputs.dmg }}" --repo "$REPO" --clobber
+          if [[ -n "${{ steps.artifact.outputs.updater }}" ]]; then
+            gh release upload "$TAG" \
+              "${{ steps.artifact.outputs.updater }}" \
+              "${{ steps.artifact.outputs.updater }}.sig" \
+              --repo "$REPO" --clobber
+          fi
       - name: 记录签名状态（ad-hoc，不是正式签名）
         run: |
           set -e
@@ -172,6 +191,8 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: ${{ env.PROJECT_PATH }}
           tagName: ${{ env.TAG }}

@@ -21,6 +21,7 @@ use tauri::{
     webview::WebviewWindowBuilder,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+use tauri_plugin_updater::UpdaterExt;
 use yingxu_core::{
     CoreError, Engine,
     api::{PROTOCOL_VERSION, Reply, Request},
@@ -1130,6 +1131,94 @@ async fn open_system_trash(app: tauri::AppHandle) -> Result<(), CoreError> {
     .map_err(|error| CoreError::new("BACKGROUND_TASK_FAILED", error))?
 }
 
+#[derive(serde::Serialize)]
+struct UpdateInfo {
+    current: String,
+    version: String,
+    body: Option<String>,
+    date: Option<String>,
+    target: String,
+}
+
+/// 走 Tauri updater 清单（GitHub Releases 的 latest.json），校验 minisign 签名后才认为可安装。
+#[tauri::command]
+async fn update_check(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<Option<UpdateInfo>, String> {
+    if window.label() != "main" {
+        return Err("只有主窗口可以检查更新。".into());
+    }
+    let updater = app
+        .updater()
+        .map_err(|error| format!("更新器初始化失败：{error}"))?;
+    match updater.check().await {
+        Ok(Some(update)) => Ok(Some(UpdateInfo {
+            current: update.current_version.clone(),
+            version: update.version.clone(),
+            body: update.body.clone(),
+            date: update.date.map(|value| value.to_string()),
+            target: update.target.clone(),
+        })),
+        Ok(None) => Ok(None),
+        Err(error) => Err(format!("检查更新失败：{error}")),
+    }
+}
+
+/// 下载并安装更新包。进度通过 update://progress 事件回传；安装完成后由前端触发 restart_app。
+#[tauri::command]
+async fn update_install(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("只有主窗口可以安装更新。".into());
+    }
+    let updater = app
+        .updater()
+        .map_err(|error| format!("更新器初始化失败：{error}"))?;
+    let Some(update) = updater
+        .check()
+        .await
+        .map_err(|error| format!("检查更新失败：{error}"))?
+    else {
+        return Err("没有可安装的更新。".into());
+    };
+    let progress_window = window.clone();
+    let finish_window = window.clone();
+    let mut downloaded: u64 = 0;
+    update
+        .download_and_install(
+            move |chunk, total| {
+                downloaded += chunk as u64;
+                let _ = progress_window.emit(
+                    "update://progress",
+                    serde_json::json!({
+                        "phase": "downloading",
+                        "downloaded": downloaded,
+                        "total": total,
+                    }),
+                );
+            },
+            move || {
+                let _ = finish_window.emit(
+                    "update://progress",
+                    serde_json::json!({ "phase": "installing", "downloaded": 0, "total": null }),
+                );
+            },
+        )
+        .await
+        .map_err(|error| format!("下载或安装失败：{error}"))?;
+    let _ = window.emit(
+        "update://progress",
+        serde_json::json!({ "phase": "installed", "downloaded": 0, "total": null }),
+    );
+    Ok(())
+}
+
+#[tauri::command]
+fn restart_app(app: tauri::AppHandle) -> Result<(), String> {
+    // 仅在更新包已安装后调用：重启后加载的就是新版本本体。
+    app.restart();
+}
+
 #[tauri::command]
 fn open_release_page(window: tauri::WebviewWindow, url: String) -> Result<(), String> {
     if window.label() != "main" {
@@ -2089,7 +2178,11 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            restart_app,
+            update_check,
+            update_install,
             open_release_page,
             select_directory,
             backend_request,

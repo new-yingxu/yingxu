@@ -60,7 +60,7 @@ export function modelFailure(error: unknown, dispatched = true) {
     : code === 'LOCAL_AGENT_CONTINUATION_UNCONFIRMED' ? '本机 Agent 工具结果或后续回答未确认返回。只读检索可能已经执行；请保留本轮，不要重发或另建轮次。'
     : code === 'MODEL_CONSENT_REQUIRED' ? '请先逐次确认本次发送内容。'
     : code === 'INVALID_QUERY' ? '查询或轮次编号无效，本轮未发送。'
-    : code === 'AUTH_REQUIRED' || code === 'OWNER_SESSION_STOPPED' ? '身份未连接或账号会话已停止。'
+    : code === 'AUTH_REQUIRED' || code === 'OWNER_SESSION_STOPPED' ? '当前会话已停止。'
     : code === 'SESSION_DELETED' ? '会话已删除，不能重试该会话。'
     : code === 'LOCAL_AGENT_REQUEST_REJECTED'
       ? (typeof record?.message === 'string' && record.message.trim()
@@ -91,7 +91,7 @@ export function createModelConsent(service: ModelService) {
   let recoveryAvailable = false
   let recoveryPlan: ModelPlan | null = null
   let recoveryInFlight = false
-  const guard = () => { if (!active) throw new CloudError('OWNER_SESSION_STOPPED', '账号会话已停止', 0, false) }
+  const guard = () => { if (!active) throw new CloudError('OWNER_SESSION_STOPPED', '会话已停止', 0, false) }
   const status = async (): Promise<ModelStatus> => { guard(); try { const value = await service.status(); guard(); return value } catch (error) { if (error instanceof CloudError) error.modelDispatched = false; throw error } }
   return {
     status,
