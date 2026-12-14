@@ -1,9 +1,9 @@
 // Local, token-guarded disposable test bridge. Not bundled or used by production code.
 import http from "node:http";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { randomBytes } from "node:crypto";
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, realpath, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 const ui = await realpath(fileURLToPath(new URL("..", import.meta.url)));
@@ -13,28 +13,10 @@ for (const name of ["source", "target", "db", "reports"])
 const source = path.join(root, "source"),
   target = path.join(root, "target"),
   data = path.join(root, "db");
-for (const [name, input, extra] of [
-  ["photo.png", "color=white:size=128x96", ["-frames:v", "1"]],
-  [
-    "sample.mp4",
-    "testsrc=size=160x96:rate=10",
-    ["-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p"],
-  ],
-]) {
-  const f = spawnSync("/opt/homebrew/bin/ffmpeg", [
-    "-v",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    input,
-    ...extra,
-    path.join(source, name),
-  ]);
-  if (f.status !== 0) throw new Error(f.stderr.toString());
-}
+// 使用仓库内的示例图片，联调无需依赖 FFmpeg。
+await copyFile(path.join(ui, "public", "yingxu-app-icon.png"), path.join(source, "photo.png"));
 await writeFile(path.join(source, "photo.xmp"), "synthetic UI sidecar");
-const binary = path.resolve(ui, "../backend/target/debug/yingxu-core");
+const binary = path.resolve(ui, "../../04-后端业务与 Agent 服务/backend/target/debug/yingxu-core");
 const child = spawn(binary, ["--data-dir", data, "rpc"], {
   stdio: ["pipe", "pipe", "inherit"],
 });
@@ -43,19 +25,24 @@ createInterface({ input: child.stdout }).on("line", (line) =>
   waits.shift()?.(JSON.parse(line)),
 );
 const methods = new Set([
-  "auth.restore",
   "health",
   "capabilities.get",
   "workbench.snapshot",
   "settings.get",
+  "settings.update",
+  "settings.reset",
   "presets.list",
+  "presets.save",
+  "presets.remove",
   "presets.preview",
   "library.search",
+  "library.searchPage",
   "library.index",
   "library.analyze",
   "library.thumbnail",
   "video.analyze",
   "backup.scan",
+  "backup.scanReport",
   "backup.preview",
   "jobs.start",
   "jobs.detail",
@@ -63,7 +50,6 @@ const methods = new Set([
   "history.list",
   "reports.get",
   "reports.export",
-  "account.devices",
 ]);
 function rpc(request) {
   return new Promise((resolve) => {

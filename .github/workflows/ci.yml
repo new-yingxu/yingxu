@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: 04-后端业务与Agent服务/backend
+        working-directory: 04-后端业务与 Agent 服务/backend
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -28,7 +28,7 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: 04-后端业务与Agent服务/backend -> target
+          workspaces: 04-后端业务与 Agent 服务/backend -> target
       - name: 格式
         run: cargo fmt --all --check
       - name: Clippy（警告即失败）

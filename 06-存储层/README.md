@@ -5,9 +5,9 @@
 | 层 | 位置 |
 |---|---|
 | 本机数据库（运行时） | `数据/roaming/yingxu.sqlite`、`agent.sqlite`（工作区外，不入库） |
-| 建表方式 | SQLAlchemy `Base.metadata.create_all`，见 `04-后端业务与Agent服务/cloud/app/local_agent_app.py` |
-| ORM / 模型 | `04-后端业务与Agent服务/cloud/app/db.py`、`models.py` |
-| 检查点与步骤存储 | `04-后端业务与Agent服务/cloud/app/graph_checkpoints.py`、`local_step_store.py` |
+| 建表方式 | SQLAlchemy `Base.metadata.create_all`，见 `04-后端业务与 Agent 服务/cloud/app/local_agent_app.py` |
+| ORM / 模型 | `04-后端业务与 Agent 服务/cloud/app/db.py`、`models.py` |
+| 检查点与步骤存储 | `04-后端业务与 Agent 服务/cloud/app/graph_checkpoints.py`、`local_step_store.py` |
 | 历史云端 schema（参考） | `schema/`（`schema.mysql.sql`、`schema.postgresql.sql`、`v2`~`v16`） |
 
 ## 约定

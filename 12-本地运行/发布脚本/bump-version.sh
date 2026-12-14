@@ -43,10 +43,10 @@ def replace(path, pattern, repl):
     print(f"  {path}")
 
 
-replace("04-后端业务与Agent服务/backend/tauri-host/Cargo.toml", r'^version = ".*"$', f'version = "{version}"')
-replace("04-后端业务与Agent服务/backend/core/Cargo.toml", r'^version = ".*"$', f'version = "{version}"')
+replace("04-后端业务与 Agent 服务/backend/tauri-host/Cargo.toml", r'^version = ".*"$', f'version = "{version}"')
+replace("04-后端业务与 Agent 服务/backend/core/Cargo.toml", r'^version = ".*"$', f'version = "{version}"')
 
-conf = root / "04-后端业务与Agent服务/backend/tauri-host/tauri.conf.json"
+conf = root / "04-后端业务与 Agent 服务/backend/tauri-host/tauri.conf.json"
 data = json.loads(conf.read_text(encoding="utf-8"))
 data["version"] = version
 conf.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

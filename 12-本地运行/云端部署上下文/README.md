@@ -4,17 +4,17 @@
 
 ## 当前状态（2026-10-28）
 
-- 服务源码：`../../04-后端业务与Agent服务/cloud/`
+- 服务源码：`../../04-后端业务与 Agent 服务/cloud/`
 - `yingxu-dev` PostgreSQL schema v11–v16 已逐项应用并回读验证；当前服务要求 schema v16。
 - CloudBase HTTP Gateway `/v1` 路由到 `yingxu-agent-api` 并开启路径透传。桌面使用 Tauri 原生 HTTPS；网关鉴权关闭，由服务验证 CloudBase access token 并签发影序短会话。
-- Windows 和 macOS 均由 Tauri Rust 宿主经 HTTPS 直连，不需把 `tauri.localhost` 加入 CloudBase 安全来源，也不需为此升级套餐。CloudBase Authentication API 与影序 HTTP Gateway 是不同用途的 HTTPS host；详见 `console-configuration-checklist.md` 与 `../../04-后端业务与Agent服务/backend/tauri-host/README.md`。
+- Windows 和 macOS 均由 Tauri Rust 宿主经 HTTPS 直连，不需把 `tauri.localhost` 加入 CloudBase 安全来源，也不需为此升级套餐。CloudBase Authentication API 与影序 HTTP Gateway 是不同用途的 HTTPS host；详见 `console-configuration-checklist.md` 与 `../../04-后端业务与 Agent 服务/backend/tauri-host/README.md`。
 - 依据当前源码构建的 `0.9.0-local-sync-preview-098ea858abd3.zip` 已完成源文件/依赖/凭据扫描及 ZIP 回读，并于 2026-10-28 部署到 `$LATEST`。其 SHA-256 为 `ffebe46a7d669394d4d5c90e216955faf7742bec40775d6d37cf03b5b892dac2`；包内 60 个 Python 3.11 Linux 依赖，2738 个源码文件逐项校验通过。
 - 部署配置已保存：`APP_ENV=production`、`AUTH_MODE=cloudbase`、环境/client 映射、HTTPS issuer/audience、session key ID、服务端签名私钥、精确 CORS origins，以及 CloudBase API Key 注入引用。控制台显示函数正常；`/healthz` 和 `/readyz` 在线测试均为 200，readiness 报告 database/authentication 已就绪。Gateway `/v1/auth/session/exchange` 无凭据请求返回 401 `AUTH_REQUIRED`，确认路由到新服务且拒绝匿名访问。
 - 控制台辅助功能曾将服务端 CloudBase API Key 与 `SESSION_PRIVATE_KEY` 的明文暴露给本轮工具输出。开发阶段结束后必须轮换这两类凭据并更新函数配置；不得把值记录到仓库或日志。控制台旧的过期 Key 尚未删除。
 
 ## 本地启动
 
-从 `04-后端业务与Agent服务/cloud/` 目录创建虚拟环境、安装锁定的 `requirements.lock`，然后设置 `.env.example` 中的开发配置并运行：
+从 `04-后端业务与 Agent 服务/cloud/` 目录创建虚拟环境、安装锁定的 `requirements.lock`，然后设置 `.env.example` 中的开发配置并运行：
 
 ```sh
 uvicorn app.main:app --host 127.0.0.1 --port 8080

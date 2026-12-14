@@ -1,4 +1,4 @@
-import { CloudError } from './cloud'
+import { CloudError } from './model-error'
 import type { AgentMatch, AgentReply, Confirmation, LocalAgentAvailability, ModelService, ModelStatus, MediaKind } from './contracts'
 
 const CAPABILITIES = ['search_media', 'get_metadata', 'get_backup_job', 'open_item'] as const

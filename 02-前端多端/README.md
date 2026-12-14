@@ -19,7 +19,7 @@ pnpm dev        # http://127.0.0.1:5173
 pnpm build      # → dist/，由 Tauri 宿主在打包时读取
 ```
 
-`desktop/dist` 的消费方是 Tauri 宿主：`04-后端业务与Agent服务/backend/tauri-host/tauri.conf.json` 的 `build.frontendDist = ../../../02-前端多端/desktop/dist`。移动该目录时必须同步改这一行，否则 `tauri build` 会找不到前端产物。
+`desktop/dist` 的消费方是 Tauri 宿主：`04-后端业务与 Agent 服务/backend/tauri-host/tauri.conf.json` 的 `build.frontendDist = ../../../02-前端多端/desktop/dist`。移动该目录时必须同步改这一行，否则 `tauri build` 会找不到前端产物。
 
 前端回归脚本在 `desktop/tests/`，由 `package.json` 的 `verify:*` 触发，产物写入 `desktop/evidence/`。
 

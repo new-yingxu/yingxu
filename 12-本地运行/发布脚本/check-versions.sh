@@ -21,9 +21,9 @@ def cargo_version(path):
 
 
 pairs = [
-    ("04-后端业务与Agent服务/backend/tauri-host/tauri.conf.json", json.loads((root / "04-后端业务与Agent服务/backend/tauri-host/tauri.conf.json").read_text(encoding="utf-8"))["version"]),
-    ("04-后端业务与Agent服务/backend/tauri-host/Cargo.toml", cargo_version("04-后端业务与Agent服务/backend/tauri-host/Cargo.toml")),
-    ("04-后端业务与Agent服务/backend/core/Cargo.toml", cargo_version("04-后端业务与Agent服务/backend/core/Cargo.toml")),
+    ("04-后端业务与 Agent 服务/backend/tauri-host/tauri.conf.json", json.loads((root / "04-后端业务与 Agent 服务/backend/tauri-host/tauri.conf.json").read_text(encoding="utf-8"))["version"]),
+    ("04-后端业务与 Agent 服务/backend/tauri-host/Cargo.toml", cargo_version("04-后端业务与 Agent 服务/backend/tauri-host/Cargo.toml")),
+    ("04-后端业务与 Agent 服务/backend/core/Cargo.toml", cargo_version("04-后端业务与 Agent 服务/backend/core/Cargo.toml")),
     ("02-前端多端/desktop/package.json", json.loads((root / "02-前端多端/desktop/package.json").read_text(encoding="utf-8"))["version"]),
     ("02-前端多端/desktop-v1/package.json", json.loads((root / "02-前端多端/desktop-v1/package.json").read_text(encoding="utf-8"))["version"]),
     ("02-前端多端/mobile/package.json", json.loads((root / "02-前端多端/mobile/package.json").read_text(encoding="utf-8"))["version"]),

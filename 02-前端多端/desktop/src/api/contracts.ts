@@ -12,21 +12,6 @@ export type TaskState =
   | "failed";
 export type MediaKind = "photo" | "video" | "other";
 
-export interface UserSession {
-  userId: string;
-  displayName: string;
-  email: string;
-  deviceId: string;
-  expiresAt: string;
-}
-export interface Device {
-  id: string;
-  name: string;
-  platform: "macOS" | "Windows" | "Android" | "iOS";
-  online: boolean;
-  lastSeen: string;
-  current?: boolean;
-}
 export interface TaskDestination {
   id: string;
   name: string;
@@ -85,13 +70,6 @@ export interface AppSettings {
   autoAnalyze: boolean;
   similarity: number;
   maxUploadMbps: number;
-  syncHistory: boolean;
-  syncAgent: boolean;
-  syncThumbnails: boolean;
-  syncPaths: boolean;
-  webhookEnabled: boolean;
-  webhookUrl: string;
-  aiProvider: string;
 }
 export type AgentMatch =
   | { kind: "media"; media: MediaFile }
@@ -172,19 +150,6 @@ export interface VolumeCard {
 /** UI contract: native adapter maps to local RPC; browser preview uses explicit mock data. */
 export interface DesktopApi {
   fileActions: LocalFileActionService;
-  auth: {
-    configuration(): { ready: boolean; emailOtp: boolean; usernamePassword: boolean; reason: string };
-    sendEmailCode(email: string, purpose: "login" | "register" | "forgot-password", registration?: { password: string; nickname?: string }): Promise<void>;
-    registerEmail(input: { email: string; verificationCode: string; nickname?: string; password: string }): Promise<UserSession>;
-    resetPassword(input: { email: string; verificationCode: string; password: string }): Promise<UserSession>;
-    restore(): Promise<UserSession | null>;
-    login(
-      method: "wechat" | "phone-code" | "email-code" | "email-password",
-      identifier: string,
-      proof: string,
-    ): Promise<UserSession>;
-    logout(): Promise<void>;
-  };
   workbench: {
     snapshot(): Promise<{
       tasks: ArchiveTask[];
@@ -249,16 +214,6 @@ export interface DesktopApi {
   agent: {
     ask(text: string): Promise<AgentReply>;
     confirm(actionId: string, accepted: boolean): Promise<string | AgentReply>;
-  };
-  account: {
-    devices(): Promise<Device[]>;
-    revoke(deviceId: string): Promise<void>;
-    updateSync(
-      settings: Pick<
-        AppSettings,
-        "syncHistory" | "syncAgent" | "syncThumbnails" | "syncPaths"
-      >,
-    ): Promise<void>;
   };
   settings: {
     get(): Promise<AppSettings>;

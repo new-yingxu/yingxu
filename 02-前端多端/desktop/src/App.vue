@@ -7,7 +7,6 @@ import OllamaOnboarding from "./components/OllamaOnboarding.vue";
 import CloudModelSettings from "./components/CloudModelSettings.vue";
 import TrayAgentPanel from "./components/TrayAgentPanel.vue";
 import AgentActionCard from "./components/AgentActionCard.vue";
-import { canEnterNativeLocalMode, canShowDevDiagnostics, canUseCloudFeatures, enterNativeLocalMode, runCloudAction } from "./api/local-mode";
 import { shouldShowLocalAgentAdapterNotice } from "./api/local-agent";
 import {
   computed,
@@ -23,7 +22,6 @@ import type {
   AppSettings,
   ArchiveTask,
   AuditResult,
-  Device,
   MediaFile,
   NamePreset,
   TaskState,
@@ -57,7 +55,6 @@ import { formatBytes } from "./api/format";
 import type { RawJob } from "./api/format";
 import { checkForUpdates, currentAppVersion, openReleaseUrl } from "./api/version-updates";
 import type { UpdateCheckResult } from "./api/version-updates";
-import { requestAccountChangeCode, updateAccountPassword, updateAccountUsername } from "./api/nativeAuth";
 import {
   applyLibraryPage,
   canLoadNextPage,
@@ -96,7 +93,6 @@ import {
   LayoutDashboard,
   LockKeyhole,
   Moon,
-  MoreHorizontal,
   Play,
   Plus,
   Search,
@@ -129,19 +125,11 @@ const api = (props.createApi || createDesktopApi)(
   async () => true,
 );
 const isMock = api.mode === "mock";
-const localWorkspace = ref(false);
 // LocalIntegration enables offline library/backup; Agent model IPC is checked independently.
-const canEnterLocalWorkspace = canEnterNativeLocalMode(api.mode, !!api.local);
 const showLocalAgentAdapterNotice = shouldShowLocalAgentAdapterNotice(api.mode, !!api.model);
-const canUseCloud = computed(() => canUseCloudFeatures(session.value, localWorkspace.value));
-const canUseBaidu = computed(() => !!api.netdisk && (localWorkspace.value || !!session.value));
-const canShowLocalDiagnostics = canShowDevDiagnostics(api.mode, !!api.local, import.meta.env.DEV);
-const displayName = computed(
-  () =>
-    session.value?.displayName ||
-    (localWorkspace.value ? "本机模式" : "未登录"),
-);
-const displayEmail = computed(() => session.value?.email || "云端未登录");
+const canUseBaidu = computed(() => !!api.netdisk);
+const canShowLocalDiagnostics = api.mode === "native" && !!api.local && import.meta.env.DEV;
+const displayName = "本机";
 const localCapabilities = ref<LocalCapabilities | null>(null);
 const hostStatus = ref("正在检查本地后端");
 const appVersion = ref("读取中…");
@@ -181,34 +169,11 @@ type Page =
   | "history"
   | "task"
   | "agent"
-  | "account"
   | "presets"
   | "health"
   | "delivery"
   | "settings";
 const page = ref<Page>("home");
-const session = ref<Awaited<ReturnType<typeof api.auth.restore>>>(null);
-const loginMode = ref<
-  "email-password" | "email-code" | "register" | "forgot-password"
->("email-password");
-const loginIdentifier = ref("");
-const loginNickname = ref("");
-const loginProof = ref("");
-const loginPassword = ref("");
-const loginPasswordConfirm = ref("");
-const loginError = ref("");
-const loginBusy = ref(false);
-const emailCodeBusy = ref(false);
-const accountDialog = ref<"username" | "password" | "">("");
-const accountUsernameDraft = ref("");
-const accountUsername = ref("");
-const accountOldPassword = ref("");
-const accountNewPassword = ref("");
-const accountConfirmPassword = ref("");
-const accountVerificationCode = ref("");
-const accountCodeSent = ref(false);
-const accountBusy = ref(false);
-const accountError = ref("");
 const notice = ref("");
 const showModal = ref("");
 const globalSearchOpen = ref(false);
@@ -240,7 +205,6 @@ const sources = ref<
     free: string;
   }[]
 >([]);
-const devices = ref<Device[]>([]);
 const presets = ref<NamePreset[]>([]);
 const auditResult = ref<AuditResult | null>(null);
 const scanBusy = ref(false);
@@ -296,9 +260,9 @@ const restoreAgentMessage = (message: AgentMessage): AgentMessage => ({
 const activeStoredAgentConversation = agentConversations.value.find((item) => item.id === activeAgentConversationId.value);
 const agentMessages = ref<AgentMessage[]>(activeStoredAgentConversation?.messages.map(restoreAgentMessage) ?? []);
 const activeAgentConversation = computed(() => agentConversations.value.find((item) => item.id === activeAgentConversationId.value) ?? null);
-const agentModelValue = computed(() => agentModelSelection(agentModelConfig.value, localWorkspace.value));
-const agentModelLabel = computed(() => agentModelDisplayLabel(agentModelConfig.value, localWorkspace.value));
-const agentCanSend = computed(() => !activeAgentConversation.value?.unresolved && canSendAgent(localWorkspace.value, agentModelConfig.value, agentSelectedModel.value, agentLocalModels.value));
+const agentModelValue = computed(() => agentModelSelection(agentModelConfig.value));
+const agentModelLabel = computed(() => agentModelDisplayLabel(agentModelConfig.value));
+const agentCanSend = computed(() => !activeAgentConversation.value?.unresolved && canSendAgent(agentModelConfig.value, agentSelectedModel.value, agentLocalModels.value));
 const latestAgentMatches = computed(() => {
   for (let index = agentMessages.value.length - 1; index >= 0; index -= 1) {
     const message = agentMessages.value[index];
@@ -314,13 +278,6 @@ const settings = reactive<AppSettings>({
   autoAnalyze: true,
   similarity: 88,
   maxUploadMbps: 0,
-  syncHistory: true,
-  syncAgent: true,
-  syncThumbnails: true,
-  syncPaths: false,
-  webhookEnabled: false,
-  webhookUrl: "",
-  aiProvider: "本地规则优先",
 });
 const deliveryName = ref("客户交付包 · 春日人像");
 const deliveryContact = ref(true);
@@ -385,7 +342,6 @@ const pageLabels: Record<Page, string> = {
   history: "归档记录",
   task: "任务详情",
   agent: "Agent 助手",
-  account: "账号与设备",
   presets: "导入预设",
   health: "恢复与健康审计",
   delivery: "交付包",
@@ -419,12 +375,6 @@ const globalSearchItems = computed(() => [
   ...navGroups.flatMap((group) =>
     group.items.map((item) => ({ ...item, group: group.title })),
   ),
-  ...(canUseCloud.value ? [{
-    id: "account" as Page,
-    label: "账号与设备",
-    group: "工具",
-    icon: LockKeyhole,
-  }] : []),
   { id: "settings" as Page, label: "偏好设置", group: "工具", icon: Settings2 },
 ]);
 const globalSearchMatches = computed(() => {
@@ -644,7 +594,6 @@ async function loadData() {
   if (!presetData.some((p) => p.id === backupPreset.value))
     backupPreset.value =
       presetData.find((p) => p.isDefault)?.id || presetData[0]?.id || "";
-  if (isMock) devices.value = await api.account.devices();
   document.documentElement.dataset.theme = settings.theme;
   void refreshDashboardBaidu(true);
 }
@@ -675,22 +624,6 @@ async function refreshDashboardBaidu(force = false) {
     dashboardBaiduLoading.value = false;
   }
 }
-async function enterLocalWorkspace() {
-  if (!canEnterLocalWorkspace) return;
-  await runAction(async () => {
-    const entered = await enterNativeLocalMode({
-      mode: api.mode,
-      hasLocalDataAdapter: !!api.local,
-      loadLocalData: loadData,
-      setSession: (value) => { session.value = value; },
-      setEnabled: (value) => { localWorkspace.value = value; },
-    });
-    if (entered) {
-      page.value = "home";
-      say("已进入本机模式：不登录、不云同步，数据仅在此设备处理。");
-    }
-  });
-}
 function onAppError(event: Event) {
   showError((event as CustomEvent).detail);
 }
@@ -703,8 +636,7 @@ onMounted(async () => {
   window.addEventListener("unhandledrejection", onUnhandled);
   void currentAppVersion().then((version) => { appVersion.value = version; }).catch(() => {});
   try {
-    session.value = await api.auth.restore();
-    if (session.value) await loadData();
+    await loadData();
   } catch (error) {
     showError(error);
   }
@@ -734,8 +666,7 @@ onMounted(async () => {
     polling = window.setInterval(async () => {
       if (
         pollingBusy ||
-        document.hidden ||
-        (!session.value && !localWorkspace.value)
+        document.hidden
       )
         return;
       pollingBusy = true;
@@ -768,218 +699,6 @@ onUnmounted(() => {
   window.removeEventListener("unhandledrejection", onUnhandled);
   finishConfirmation(false);
 });
-async function signIn() {
-  if (localWorkspace.value) return;
-  loginError.value = "";
-  if (!loginIdentifier.value.trim()) {
-    loginError.value = "请填写邮箱或用户名。";
-    return;
-  }
-  if (!loginProof.value.trim()) {
-    loginError.value = "请填写密码或邮箱验证码。";
-    return;
-  }
-  loginBusy.value = true;
-  try {
-    const loginMethod = loginMode.value === "email-code" ? "email-code" : "email-password";
-    session.value = await api.auth.login(
-      loginMethod,
-      loginIdentifier.value,
-      loginProof.value || "qr-confirmed",
-    );
-    await loadData();
-    page.value = "home";
-  } catch (error) {
-    const message = errorText(error);
-    if (/\b(USER_NOT_FOUND|ACCOUNT_NOT_FOUND|user_not_found|not_found)\b|尚未注册/.test(message)) {
-      loginMode.value = "register";
-      loginProof.value = "";
-      loginError.value = "此邮箱尚未注册，已为你切换到注册页面。";
-      return;
-    }
-    loginError.value = message;
-  } finally {
-    loginBusy.value = false;
-  }
-}
-function showRegistration() {
-  loginMode.value = "register";
-  loginProof.value = "";
-  loginError.value = "";
-}
-function showPasswordReset() {
-  loginMode.value = "forgot-password";
-  loginProof.value = "";
-  loginError.value = "";
-}
-async function sendLoginCode() {
-  loginError.value = "";
-  if (!loginIdentifier.value.trim()) { loginError.value = "请先填写邮箱地址。"; return; }
-  if (loginMode.value === "register" && loginPassword.value.length < 8) { loginError.value = "请先设置至少 8 位密码，再获取注册验证码。"; return; }
-  if (loginMode.value === "register" && loginPassword.value !== loginPasswordConfirm.value) { loginError.value = "两次输入的密码不一致。"; return; }
-  emailCodeBusy.value = true;
-  try {
-    const purpose = loginMode.value === "register" ? "register" : loginMode.value === "forgot-password" ? "forgot-password" : "login";
-    await api.auth.sendEmailCode(loginIdentifier.value, purpose, purpose === "register" ? { password: loginPassword.value, nickname: loginNickname.value } : undefined);
-    loginError.value = purpose === "forgot-password" ? "重置验证码已发送，请检查邮箱和垃圾邮件。" : "验证码已发送，请检查邮箱和垃圾邮件。";
-  } catch (error) {
-    const message = errorText(error);
-    if (loginMode.value === "email-password" && /ACCOUNT_NOT_FOUND|not_found|尚未注册|不存在/i.test(message)) {
-      loginMode.value = "register";
-      loginProof.value = "";
-      loginError.value = "此邮箱尚未注册，请填写昵称和密码后创建账号。";
-    } else loginError.value = message;
-  }
-  finally { emailCodeBusy.value = false; }
-}
-async function registerAccount() {
-  loginError.value = "";
-  if (loginPassword.value.length < 8) { loginError.value = "密码至少需要 8 位。"; return; }
-  if (loginPassword.value !== loginPasswordConfirm.value) { loginError.value = "两次输入的密码不一致。"; return; }
-  if (!loginProof.value.trim()) { loginError.value = "请填写邮箱验证码。"; return; }
-  loginBusy.value = true;
-  try {
-    session.value = await api.auth.registerEmail({ email: loginIdentifier.value, verificationCode: loginProof.value, nickname: loginNickname.value, password: loginPassword.value });
-    await loadData();
-    page.value = "home";
-  } catch (error) { loginError.value = errorText(error); }
-  finally { loginBusy.value = false; }
-}
-function submitAuthView() {
-  if (loginMode.value === "email-password" || loginMode.value === "email-code") {
-    void signIn();
-    return;
-  }
-  if (loginMode.value === "register") { void registerAccount(); return; }
-  if (loginMode.value === "forgot-password") { void resetAccountPassword(); return; }
-  loginError.value = "邮箱注册服务尚未接入；当前不会创建账号。";
-}
-async function resetAccountPassword() {
-  loginError.value = "";
-  if (!loginIdentifier.value.trim()) { loginError.value = "请填写邮箱地址。"; return; }
-  if (!loginProof.value.trim()) { loginError.value = "请填写邮箱验证码。"; return; }
-  if (loginPassword.value.length < 8) { loginError.value = "新密码至少需要 8 位。"; return; }
-  loginBusy.value = true;
-  try {
-    session.value = await api.auth.resetPassword({ email: loginIdentifier.value, verificationCode: loginProof.value, password: loginPassword.value });
-    await loadData();
-    page.value = "home";
-  } catch (error) { loginError.value = errorText(error); }
-  finally { loginBusy.value = false; }
-}
-async function logout() {
-  if (localWorkspace.value) {
-    localWorkspace.value = false;
-    session.value = null;
-    page.value = "home";
-    return;
-  }
-  await api.auth.logout();
-  session.value = null;
-  page.value = "home";
-  loginProof.value = "";
-  loginIdentifier.value = "";
-}
-function openAccountDialog(kind: "username" | "password") {
-  accountDialog.value = kind;
-  accountError.value = "";
-  accountUsernameDraft.value = "";
-  accountOldPassword.value = "";
-  accountNewPassword.value = "";
-  accountConfirmPassword.value = "";
-  accountVerificationCode.value = "";
-  accountCodeSent.value = false;
-}
-function closeAccountDialog() {
-  accountDialog.value = "";
-  accountError.value = "";
-  accountOldPassword.value = "";
-  accountNewPassword.value = "";
-  accountConfirmPassword.value = "";
-  accountVerificationCode.value = "";
-}
-async function sendAccountChangeCode() {
-  accountError.value = "";
-  if (isMock) {
-    accountError.value = "浏览器预览不会发送真实验证码；请在已登录的桌面端使用此功能。";
-    return;
-  }
-  accountBusy.value = true;
-  try {
-    await requestAccountChangeCode();
-    accountCodeSent.value = true;
-    say(`验证码已发送至 ${displayEmail.value}，5 分钟内有效。`);
-  } catch (error) {
-    accountError.value = errorText(error);
-  } finally {
-    accountBusy.value = false;
-  }
-}
-async function saveAccountUsername() {
-  const username = accountUsernameDraft.value.trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:+ @-]{1,47}$/.test(username)) {
-    accountError.value = "用户名需为 2 至 48 位，并以字母或数字开头。";
-    return;
-  }
-  if (isMock) {
-    accountError.value = "浏览器预览不连接账户服务，未修改真实用户名。";
-    return;
-  }
-  accountBusy.value = true;
-  accountError.value = "";
-  try {
-    await updateAccountUsername(username);
-    accountUsername.value = username;
-    closeAccountDialog();
-    say("登录用户名已更新；退出登录后请使用新用户名登录。");
-  } catch (error) {
-    accountError.value = errorText(error);
-  } finally {
-    accountBusy.value = false;
-  }
-}
-async function saveAccountPassword() {
-  const password = accountNewPassword.value;
-  if (!accountCodeSent.value) {
-    accountError.value = "请先获取邮箱验证码。";
-    return;
-  }
-  if (accountOldPassword.value.length === 0) {
-    accountError.value = "请输入当前密码。";
-    return;
-  }
-  if (!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,64}$/.test(password)) {
-    accountError.value = "新密码需为 8 至 64 位，并包含大小写字母、数字和特殊字符。";
-    return;
-  }
-  if (password !== accountConfirmPassword.value) {
-    accountError.value = "两次输入的新密码不一致。";
-    return;
-  }
-  if (!/^\d{6}$/.test(accountVerificationCode.value)) {
-    accountError.value = "请输入 6 位邮箱验证码。";
-    return;
-  }
-  if (isMock) {
-    accountError.value = "浏览器预览不连接账户服务，未修改真实密码。";
-    return;
-  }
-  accountBusy.value = true;
-  accountError.value = "";
-  try {
-    await updateAccountPassword(accountOldPassword.value, password, accountVerificationCode.value);
-    closeAccountDialog();
-    say("登录密码已更新。其他设备可能需要重新登录。" );
-  } catch (error) {
-    accountError.value = errorText(error);
-  } finally {
-    accountBusy.value = false;
-    accountOldPassword.value = "";
-    accountNewPassword.value = "";
-    accountConfirmPassword.value = "";
-    accountVerificationCode.value = "";
-  }
-}
 async function scanSource(path?: unknown) {
   scanBusy.value = true;
   try {
@@ -1273,7 +992,7 @@ async function askAgent() {
   }
   if (!activeAgentConversationId.value) createAgentConversation();
   if (api.model) {
-    if (localWorkspace.value && !agentCanSend.value) {
+    if (!agentCanSend.value) {
       say("请选择已安装的本机模型，或在 Agent 设置中配置并启用云端模型。");
       return;
     }
@@ -1356,7 +1075,6 @@ watch(page, (next) => {
   if (next === "backup") startVolumeWatch();
   else stopVolumeWatch();
 });
-watch(localWorkspace, () => void refreshDashboardBaidu(true));
 watch(agentConversations, (value) => saveAgentConversations(value), { deep: true, immediate: true });
 watch(agentMessages, (value) => {
   const conversation = agentConversations.value.find((item) => item.id === activeAgentConversationId.value);
@@ -1485,10 +1203,6 @@ async function updateSetting<K extends keyof AppSettings>(
   key: K,
   value: AppSettings[K],
 ) {
-  if (localWorkspace.value && (["syncHistory", "syncAgent", "syncThumbnails", "syncPaths", "maxUploadMbps", "webhookEnabled", "webhookUrl"].includes(key) || (key === "aiProvider" && value === "OpenAI 兼容 API"))) {
-    say("本机模式已禁用云同步、Webhook 和云端模型设置；不会发送远端请求。");
-    return;
-  }
   try {
     Object.assign(settings, await api.settings.update({ [key]: value }));
     document.documentElement.dataset.theme = settings.theme;
@@ -1594,13 +1308,6 @@ async function createDelivery() {
     }
   });
 }
-async function revokeDevice(device: Device) {
-  if (!device.current) {
-    await runCloudAction(session.value, localWorkspace.value, async () => {
-      await api.account.revoke(device.id);
-    });
-  }
-}
 async function clearHistory() {
   await runAction(async () => {
     await api.history.clear();
@@ -1636,19 +1343,10 @@ async function resetSettings() {
   }
 }
 function setPage(next: Page) {
-  if (localWorkspace.value && next === "account") {
-    say("账号与设备功能在本机模式下不可用。");
-    return;
-  }
   page.value = next;
   taskDetail.value = next === "task" ? selectedTask.value : null;
   if (next === "history") void refreshHistory().catch(showError);
   if (next === "library") void searchFiles().catch(showError);
-  if (next === "account" && canUseCloud.value)
-    void api.account
-      .devices()
-      .then((value) => (devices.value = value))
-      .catch(showError);
   if (next === "presets")
     void api.presets
       .list()
@@ -1702,107 +1400,6 @@ function baiduTaskStateLabel(state: string) {
 
 <template>
   <TrayAgentPanel v-if="isTrayAgentWindow" />
-  <main
-    v-else-if="!session && !localWorkspace"
-    class="login-shell"
-    :inert="!!pendingConfirmation || !!analysis || !!taskReport"
-  >
-    <div class="login-brand">
-      <img class="brand-mark-img" src="/yingxu-app-icon.png" alt="影序应用图标" />
-      <span>影序 <small>YINGXU</small></span>
-    </div>
-    <section class="login-card">
-      <div class="login-intro">
-        <span class="eyebrow">影序</span>
-        <h1>欢迎回到影序</h1>
-        <p>
-          登录后同步备份进度、归档记录与设备状态。你的照片和视频原片不会上传到影序云端。
-        </p>
-      </div>
-      <div class="login-tabs">
-        <button :class="{ chosen: loginMode === 'email-password' }" @click="loginMode = 'email-password'">邮箱密码</button>
-        <button :class="{ chosen: loginMode === 'email-code' }" @click="loginMode = 'email-code'">邮箱验证码</button>
-      </div>
-      <div class="login-fields">
-        <template v-if="loginMode === 'email-password' || loginMode === 'email-code'">
-          <label>邮箱</label>
-          <input v-model="loginIdentifier" type="email" autocomplete="email" placeholder="请输入邮箱地址" />
-          <label>{{ loginMode === 'email-password' ? '密码' : '邮箱验证码' }}</label>
-          <div class="proof-field">
-            <input v-model="loginProof" :type="loginMode === 'email-password' ? 'password' : 'text'" :autocomplete="loginMode === 'email-password' ? 'current-password' : 'one-time-code'" :placeholder="loginMode === 'email-password' ? '请输入密码' : '请输入邮箱验证码'" />
-            <button v-if="loginMode === 'email-code'" class="text-button" :disabled="emailCodeBusy" @click="sendLoginCode">{{ emailCodeBusy ? '发送中…' : '获取验证码' }}</button>
-          </div>
-          <div class="form-foot">
-            <button class="text-button" @click="showPasswordReset">忘记密码？</button>
-            <button class="text-button" @click="showRegistration">注册账号</button>
-          </div>
-        </template>
-        <template v-else>
-          <div class="auth-view-heading">
-            <button class="text-button" @click="loginMode = 'email-password'; loginError = ''">‹ 返回登录</button>
-            <b>{{ loginMode === 'register' ? '创建影序账号' : '重置密码' }}</b>
-            <span>{{ loginMode === 'register' ? '验证邮箱并设置登录密码。' : '我们会向已注册邮箱发送验证码。' }}</span>
-          </div>
-          <label>邮箱</label>
-          <input v-model="loginIdentifier" autocomplete="email" placeholder="请输入邮箱地址" />
-          <template v-if="loginMode === 'register'">
-            <label>昵称</label>
-            <input v-model="loginNickname" autocomplete="nickname" maxlength="40" placeholder="请输入你希望显示的昵称" />
-          </template>
-          <label>邮箱验证码</label>
-          <div class="proof-field">
-            <input v-model="loginProof" inputmode="numeric" autocomplete="one-time-code" placeholder="请输入邮箱验证码" />
-            <button class="text-button" :disabled="emailCodeBusy" @click="sendLoginCode">{{ emailCodeBusy ? '发送中…' : '获取验证码' }}</button>
-          </div>
-          <label>{{ loginMode === 'register' ? '设置密码' : '新密码' }}</label>
-          <input v-model="loginPassword" type="password" autocomplete="new-password" placeholder="至少 8 位" />
-          <template v-if="loginMode === 'register'">
-            <label>确认密码</label>
-            <input v-model="loginPasswordConfirm" type="password" autocomplete="new-password" placeholder="请再次输入密码" />
-          </template>
-        </template>
-      </div>
-      <p v-if="loginError" class="error-note">{{ loginError }}</p>
-      <p v-if="props.testTransport" class="integration-banner">
-        {{ props.testTransport }}
-      </p>
-      <p v-if="!isMock && !api.auth.configuration().ready" class="auth-not-connected">{{ api.auth.configuration().reason }}</p>
-      <button
-        class="primary-button login-submit"
-        @click="submitAuthView"
-        :disabled="loginBusy || emailCodeBusy || (!isMock && !api.auth.configuration().ready)"
-      >
-        {{
-          loginBusy ? "正在登录…" :
-          loginMode === 'register' ? '创建账号' :
-          loginMode === 'forgot-password' ? '重置密码' :
-          isMock ? '登录影序（演示）' : '登录影序账号'
-        }}
-      </button>
-      <p v-if="canEnterLocalWorkspace" class="local-mode-note">
-        本机模式无需登录；素材索引、任务和 Agent 留在此设备。百度网盘可单独授权并由你确认上传，影序账号与跨设备同步保持关闭。
-      </p>
-      <button
-        v-if="canEnterLocalWorkspace"
-        class="secondary-button full-width local-entry"
-        @click="enterLocalWorkspace"
-        :disabled="operationBusy"
-      >
-        进入本机模式（不登录、不云同步）
-      </button>
-      <p class="login-disclaimer">
-        {{ isMock ? "浏览器预览 · 登录仅为界面演示" : hostStatus }}
-      </p>
-    </section>
-    <footer class="login-footer">
-      <span><LockKeyhole :size="14" /> 安全同步 · 原片留在你的设备</span
-      ><span>Windows / macOS</span>
-    </footer>
-    <div v-if="notice" class="toast" role="status" aria-live="polite">
-      {{ notice }}
-    </div>
-  </main>
-
   <div
     v-else
     class="app-shell"
@@ -1817,15 +1414,6 @@ function baiduTaskStateLabel(state: string) {
           ><span>智能影像管理</span>
         </div>
       </div>
-      <button class="workspace-switch">
-        <span class="workspace-avatar">{{ displayName.slice(0, 1) }}</span
-        ><span
-          ><b>{{ displayName }} 的空间</b
-          ><small>{{
-            isMock ? "本机设备 · Mac Studio" : "本地设备 · 云端未登录"
-          }}</small></span
-        ><ChevronDown :size="14" />
-      </button>
       <nav class="side-nav">
         <section v-for="group in navGroups" :key="group.title">
           <h2>{{ group.title }}</h2>
@@ -1850,15 +1438,6 @@ function baiduTaskStateLabel(state: string) {
       <div class="side-bottom">
         <button
           class="nav-item"
-          :class="{ active: page === 'account' }"
-          aria-label="账号与设备"
-          :title="localWorkspace ? '本机模式下不可用' : '账号与设备'"
-          :disabled="localWorkspace"
-          @click="setPage('account')"
-        >
-          <LockKeyhole :size="17" /><span>{{ localWorkspace ? '账号与设备（已停用）' : '账号与设备' }}</span></button
-        ><button
-          class="nav-item"
           :class="{ active: page === 'settings' }"
           aria-label="偏好设置"
           title="偏好设置"
@@ -1866,15 +1445,15 @@ function baiduTaskStateLabel(state: string) {
         >
           <Settings2 :size="17" /><span>偏好设置</span>
         </button>
-        <div class="account-chip">
-          <span class="user-avatar">{{ displayName.slice(0, 1) }}</span
+        <button class="workspace-switch">
+          <span class="workspace-avatar">{{ displayName.slice(0, 1) }}</span
           ><span
-            ><b>{{ displayName }}</b
-            ><small>{{ displayEmail }}</small></span
-          ><button class="icon-button" :title="localWorkspace ? '退出本机模式' : '退出登录'" @click="logout">
-            <MoreHorizontal :size="16" />
-          </button>
-        </div>
+            ><b>{{ displayName }} 的空间</b
+            ><small>{{
+              isMock ? "本机设备 · Mac Studio" : "本机设备"
+            }}</small></span
+          ><ChevronDown :size="14" />
+        </button>
       </div>
     </aside>
     <section class="main-area">
@@ -1884,7 +1463,7 @@ function baiduTaskStateLabel(state: string) {
         </div>
         <div class="top-actions">
           <span class="demo-chip"
-            ><i></i>{{ isMock ? "演示数据" : localWorkspace ? "本机模式 · 账号同步停用" : "本地真实数据" }}</span
+            ><i></i>{{ isMock ? "演示数据" : "本地数据" }}</span
           >
           <div class="search-action-wrap">
             <button
@@ -1978,14 +1557,9 @@ function baiduTaskStateLabel(state: string) {
       <div :class="['page-scroll', { 'agent-page-scroll': page === 'agent' }]">
         <div :class="['page-content', { 'agent-page-content': page === 'agent' }]">
           <div v-if="notice" class="toast inline-toast">{{ notice }}</div>
-          <div v-if="localWorkspace" class="local-mode-banner" role="status">
-            <b>本机模式已开启</b><span>无需影序账号；素材索引、备份和 Agent 工具在本机运行。你可自带云端模型 Key，也可单独授权百度网盘并确认上传已校验副本；影序账号和跨设备同步保持关闭。</span>
-          </div>
-          <ScanSummary :report="page === 'backup' ? backupScan : page === 'transfer' ? transferScan : page === 'library' ? indexScan : null" />
-
           <template v-if="page === 'home' && !isMock"
             ><PageHeading
-              :eyebrow="localWorkspace ? '本机模式 · 未登录、不云同步' : '本地联调工作区 · 云端未登录'"
+              eyebrow="本机工作区"
               title="工作台"
               :description="props.testTransport || hostStatus"
             />
@@ -2132,7 +1706,7 @@ function baiduTaskStateLabel(state: string) {
               </article>
               <article class="stat-card">
                 <span class="stat-icon blue"><Cloud :size="17" /></span
-                ><small>同步目的地</small
+                ><small>备份目的地</small
                 ><b>{{ summary.destinations }} <em>个</em></b
                 ><span>网盘状态为演示数据</span>
               </article>
@@ -2210,7 +1784,7 @@ function baiduTaskStateLabel(state: string) {
               <div>
                 <b>安全提醒</b
                 ><span
-                  >影序演示不会读写本机文件。真实备份、云盘授权与账号同步将在前端确认后分阶段接入。</span
+                  >浏览器预览仅展示演示数据。请在桌面 App 中操作真实文件。</span
                 >
               </div>
               <button class="text-button" @click="setPage('settings')">
@@ -3037,12 +2611,6 @@ function baiduTaskStateLabel(state: string) {
                       }}
                     </dd>
                   </div>
-                  <div>
-                    <dt>同步状态</dt>
-                    <dd>
-                      {{ isMock ? "离线演示，尚未同步" : "云端同步尚未连接" }}
-                    </dd>
-                  </div>
                 </dl>
               </aside>
             </section>
@@ -3203,179 +2771,6 @@ function baiduTaskStateLabel(state: string) {
                 </div>
               </section>
             </div>
-          </template>
-
-          <template v-else-if="page === 'account' && !isMock"
-            ><PageHeading
-              eyebrow="云端未登录"
-              title="账号与设备"
-              description="身份、设备注册和同步尚未连接。不会展示演示账号或伪造在线状态。"
-            />
-            <section class="panel">
-              <p class="integration-banner">
-                本地联调工作区不是登录会话。请等待真实认证服务接入后使用账号与设备功能。
-              </p>
-              <button class="secondary-button" @click="setPage('settings')">
-                查看本机偏好设置
-              </button>
-            </section></template
-          ><template v-else-if="page === 'account'"
-            ><p v-if="!isMock" class="integration-banner">
-              云端身份和设备同步未连接；开关仅保存本机偏好，不代表云端已同步。
-            </p>
-            <PageHeading
-              eyebrow="个人账号与设备"
-              title="账号与设备"
-              description="桌面端与 Pocket 共用影序账号；这里管理登录方式、设备会话和可选同步字段。"
-            />
-            <section class="account-grid">
-              <div class="panel account-card">
-                <div class="account-profile">
-                  <span class="profile-avatar">{{
-                    displayName.slice(0, 1)
-                  }}</span>
-                  <div>
-                    <h3>{{ displayName }}</h3>
-                    <p>{{ displayEmail }} · 已登录演示账号</p>
-                  </div>
-                  <span class="state-pill success">本机在线</span>
-                </div>
-                <h4>登录方式关联</h4>
-                <div class="provider-row">
-                  <span class="method-icon wechat">微</span
-                  ><span
-                    ><b>微信扫码</b
-                    ><small>账号关联将在认证后端接入时启用</small></span
-                  ><button class="secondary-button compact" disabled>
-                    待接入
-                  </button>
-                </div>
-                <div class="provider-row">
-                  <span class="method-icon">@</span
-                  ><span
-                    ><b>邮箱账号</b
-                    ><small
-                      >{{ displayEmail }} · 与 Pocket 邮箱账号兼容入口</small
-                    ></span
-                  ><button class="text-button">已关联</button>
-                </div>
-                <button class="danger-button" @click="logout">
-                  退出当前账号
-                </button>
-              </div>
-              <div class="panel sync-card">
-                <div class="panel-heading">
-                  <div>
-                    <h3>跨设备同步范围</h3>
-                    <p>原片、令牌和精确 GPS/EXIF 不同步。</p>
-                  </div>
-                </div>
-                <label class="setting-row"
-                  ><span
-                    ><b>备份记录</b
-                    ><small>同步任务状态和目的地摘要</small></span
-                  ><input
-                    type="checkbox"
-                    :checked="settings.syncHistory"
-                    @change="
-                      updateSetting(
-                        'syncHistory',
-                        ($event.target as HTMLInputElement).checked,
-                      )
-                    " /></label
-                ><label class="setting-row"
-                  ><span
-                    ><b>Agent 会话</b
-                    ><small>用户/助手文本、工具摘要和结果</small></span
-                  ><input
-                    type="checkbox"
-                    :checked="settings.syncAgent"
-                    @change="
-                      updateSetting(
-                        'syncAgent',
-                        ($event.target as HTMLInputElement).checked,
-                      )
-                    " /></label
-                ><label class="setting-row"
-                  ><span
-                    ><b>压缩缩略图</b
-                    ><small>最长边约 512px，可随时关闭</small></span
-                  ><input
-                    type="checkbox"
-                    :checked="settings.syncThumbnails"
-                    @change="
-                      updateSetting(
-                        'syncThumbnails',
-                        ($event.target as HTMLInputElement).checked,
-                      )
-                    " /></label
-                ><label class="setting-row"
-                  ><span
-                    ><b>电脑名称与完整路径</b
-                    ><small>手机仅可查看路径，不可打开或控制电脑</small></span
-                  ><input
-                    type="checkbox"
-                    :checked="settings.syncPaths"
-                    @change="
-                      updateSetting(
-                        'syncPaths',
-                        ($event.target as HTMLInputElement).checked,
-                      )
-                    "
-                /></label>
-                <p class="table-foot">
-                  数据删除与注销级联清除能力将在真实云端阶段实现。
-                </p>
-              </div>
-            </section>
-            <section class="panel devices-panel">
-              <div class="panel-heading">
-                <div>
-                  <h3>设备与会话</h3>
-                  <p>
-                    {{
-                      isMock
-                        ? "在线状态和最后同步时间（演示）"
-                        : "云端未连接，无可验证设备列表"
-                    }}
-                  </p>
-                </div>
-                <button class="text-button" @click="say('设备列表已刷新。')">
-                  刷新
-                </button>
-              </div>
-              <article
-                v-for="device in devices"
-                :key="device.id"
-                class="device-row"
-              >
-                <span class="device-icon"
-                  ><component
-                    :is="
-                      device.platform === 'Android' || device.platform === 'iOS'
-                        ? Image
-                        : HardDrive
-                    "
-                    :size="17" /></span
-                ><span
-                  ><b
-                    >{{ device.name }}
-                    <small v-if="device.current">当前设备</small></b
-                  ><small
-                    >{{ device.platform }} · {{ device.lastSeen }}</small
-                  ></span
-                ><span
-                  :class="['state-pill', device.online ? 'success' : 'queued']"
-                  >{{ device.online ? "在线" : "离线" }}</span
-                ><button
-                  v-if="!device.current"
-                  class="secondary-button compact"
-                  @click="revokeDevice(device)"
-                >
-                  撤销设备
-                </button>
-              </article>
-            </section>
           </template>
 
           <template v-else-if="page === 'presets'">
@@ -3645,11 +3040,11 @@ function baiduTaskStateLabel(state: string) {
             </section>
           </template>
 
-          <template v-else>
+          <template v-else-if="page === 'settings'">
             <PageHeading
               eyebrow="桌面端配置"
               title="偏好设置"
-              description="配置主题、备份、智能整理、云盘、通知、同步和隐私偏好。"
+              description="配置外观、备份、智能整理、百度网盘和隐私偏好。"
               ><button class="secondary-button" @click="resetSettings">
                 恢复默认值
               </button></PageHeading
@@ -3659,10 +3054,9 @@ function baiduTaskStateLabel(state: string) {
                 <a href="#general">通用</a
                 ><a href="#backup-settings">备份与校验</a
                 ><a href="#naming">命名与 AI</a><a href="#quality">质量分析</a
-                ><a href="#cloud">云盘与同步</a
-                ><a href="#advanced">通知与高级</a
-                ><a href="#updates">版本更新</a
-                ><a href="#privacy">隐私安全</a>
+                ><a href="#cloud">百度网盘</a
+                ><a href="#updates">版本更新</a>
+                <a href="#privacy">隐私安全</a>
               </nav>
               <div class="settings-content">
                 <section id="general" class="panel settings-section">
@@ -3727,29 +3121,6 @@ function baiduTaskStateLabel(state: string) {
                         )
                       "
                   /></label>
-                  <div class="account-credential-settings">
-                    <div class="account-credential-heading">
-                      <div>
-                        <b>账户安全</b>
-                        <small>{{
-                          localWorkspace
-                            ? "本机模式没有云端账户；登录影序账号后可管理用户名和密码。"
-                            : isMock
-                              ? "浏览器预览只展示交互，不会修改真实账号。"
-                              : `账户邮箱：${displayEmail}`
-                        }}</small>
-                      </div>
-                      <span v-if="accountUsername" class="state-pill">用户名：{{ accountUsername }}</span>
-                    </div>
-                    <div class="setting-row">
-                      <span><b>登录用户名</b><small>修改后，下次可使用新用户名登录。</small></span>
-                      <button class="secondary-button compact" :disabled="localWorkspace || (!session && !isMock)" @click="openAccountDialog('username')">修改用户名</button>
-                    </div>
-                    <div class="setting-row">
-                      <span><b>登录密码</b><small>修改密码需要当前密码和邮箱验证码。</small></span>
-                      <button class="secondary-button compact" :disabled="localWorkspace || (!session && !isMock)" @click="openAccountDialog('password')">修改密码</button>
-                    </div>
-                  </div>
                 </section>
                 <section id="backup-settings" class="panel settings-section">
                   <div class="panel-heading">
@@ -3796,21 +3167,6 @@ function baiduTaskStateLabel(state: string) {
                       <p>命名先预览；模型不直接执行文件操作</p>
                     </div>
                   </div>
-                  <label v-if="!localWorkspace" class="setting-row"
-                    ><span
-                      ><b>AI 命名建议</b
-                      ><small>离线备份不依赖 AI；执行前仍需确认</small></span
-                    ><select
-                      v-model="settings.aiProvider"
-                      class="select-field small-select"
-                      @change="updateSetting('aiProvider', settings.aiProvider)"
-                    >
-                      <option>本地规则优先</option>
-                      <option>Ollama</option>
-                      <option v-if="!localWorkspace">OpenAI 兼容 API</option>
-                    </select></label
-                  >
-                  <p v-else class="cloud-disabled-note">命名建议使用本机规则；Agent 可选择本机 Ollama，或使用你保存在钥匙串中的云端模型 API。</p>
                   <div class="setting-row naming-preset-row">
                     <span
                       ><b>当前命名预设</b
@@ -3871,58 +3227,12 @@ function baiduTaskStateLabel(state: string) {
                 <section id="cloud" class="panel settings-section">
                   <div class="panel-heading">
                     <div>
-                      <h3>{{ localWorkspace ? "百度网盘（本机直连）与云同步" : "百度网盘与云同步" }}</h3>
-                      <p>{{ localWorkspace ? "百度网盘独立授权；影序账号与跨设备同步保持关闭。" : "仅接官方允许的 API 与个人账号授权" }}</p>
+                      <h3>百度网盘</h3>
+                      <p>授权后可上传已校验的备份副本。</p>
                     </div>
                   </div>
                   <NetdiskPanel v-if="api.netdisk" :api="api.netdisk" />
                   <p v-else>浏览器演示不连接真实网盘。请在原生应用查看本机资质、授权与上传队列。</p>
-                  <template v-if="localWorkspace">
-                    <p class="cloud-disabled-note">你可将选择并校验过的副本直接上传到百度网盘；授权、选择素材和上传分别由你确认。影序账号与跨设备同步不会启用。</p>
-                  </template>
-                  <template v-else>
-                    <div class="setting-row">
-                      <span><b>同步速度上限</b><small>0 表示不限制 · {{ settings.maxUploadMbps }} Mbps</small></span>
-                      <input class="number-control" type="number" min="0" :value="settings.maxUploadMbps" @change="updateSetting('maxUploadMbps', Number(($event.target as HTMLInputElement).value))" />
-                    </div>
-                    <button class="text-button" @click="setPage('account')">管理同步范围与设备 <ArrowRight :size="13" /></button>
-                  </template>
-                </section>
-                <section id="advanced" class="panel settings-section">
-                  <div class="panel-heading">
-                    <div>
-                      <h3>通知与高级选项</h3>
-                      <p>Webhook、带宽和相似度</p>
-                    </div>
-                  </div>
-                  <label v-if="!localWorkspace" class="setting-row"
-                    ><span
-                      ><b>Webhook 通知</b
-                      ><small>真实发送需后端配置并由用户授权</small></span
-                    ><input
-                      type="checkbox"
-                      :checked="settings.webhookEnabled"
-                      @change="
-                        updateSetting(
-                          'webhookEnabled',
-                          ($event.target as HTMLInputElement).checked,
-                        )
-                      " /></label
-                  ><label v-if="settings.webhookEnabled && !localWorkspace" class="setting-row"
-                    ><span
-                      ><b>Webhook 地址</b
-                      ><small>演示表单；请勿填写真实密钥</small></span
-                    ><input
-                      v-model="settings.webhookUrl"
-                      class="text-control"
-                      placeholder="https://example.com/hook" /></label
-                  ><p v-if="localWorkspace" class="cloud-disabled-note">本机模式不会配置或发送 Webhook 请求。</p>
-                  <button
-                    class="secondary-button"
-                    @click="say('高级参数已保存至演示状态。')"
-                  >
-                    保存高级设置
-                  </button>
                 </section>
                 <section id="updates" class="panel settings-section update-section">
                   <div class="panel-heading">
@@ -3960,13 +3270,12 @@ function baiduTaskStateLabel(state: string) {
                   <div class="panel-heading">
                     <div>
                       <h3>隐私与安全</h3>
-                      <p>敏感数据默认最小化同步</p>
+                      <p>本机文件操作与外部服务授权</p>
                     </div>
                   </div>
                   <div class="consent-box">
                     <LockKeyhole :size="17" /><span
-                      >原片、访问令牌和精确 GPS/EXIF 不上传影序云端。Agent
-                      不执行任意 Shell。</span
+                      >网盘上传和 Agent 的文件操作均需确认。云模型仅接收查询内容和必要的脱敏摘要。</span
                     >
                   </div>
                   <label class="check-row"
@@ -3985,16 +3294,16 @@ function baiduTaskStateLabel(state: string) {
       <footer class="statusbar">
         <span
           ><i class="status-dot online"></i
-          >{{ isMock ? "浏览器演示模式" : localWorkspace ? "本机模式 · 不登录、不云同步" : "本地后端" }}</span
+          >{{ isMock ? "浏览器演示模式" : "本机工作区" }}</span
         ><span>{{
           isMock
             ? "MockDesktopApi · 不读取磁盘"
-            : localWorkspace ? "Rust / SQLite · 账号同步停用 · 百度网盘和自带Key模型可用" : "Rust / SQLite · 云端账号和 Agent 未连接"
+            : "Rust / SQLite"
         }}</span
         ><span class="statusbar-right"
           ><button class="statusbar-help" type="button" disabled title="帮助与反馈入口尚未接入">
             <CircleHelp :size="13" />帮助与反馈（暂未接入）
-          </button><i></i>{{ localWorkspace ? "本机模式" : "影序" }}</span
+          </button><i></i>影序</span
         >
       </footer>
     </section>
@@ -4065,61 +3374,6 @@ function baiduTaskStateLabel(state: string) {
         </div>
       </form>
     </div>
-  </div>
-  <div v-if="accountDialog" class="modal-backdrop" @click.self="closeAccountDialog">
-    <form
-      v-if="accountDialog === 'username'"
-      class="confirm-modal account-editor-form"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="account-username-title"
-      novalidate
-      @submit.prevent="saveAccountUsername"
-    >
-      <button class="modal-close" type="button" aria-label="关闭" @click="closeAccountDialog">×</button>
-      <div class="modal-icon"><LockKeyhole :size="19" /></div>
-      <h2 id="account-username-title">修改登录用户名</h2>
-      <p>新用户名需为 2 至 48 位，并以英文字母或数字开头。修改成功后，下次登录请使用新用户名。</p>
-      <label class="field-label" for="account-username">新用户名</label>
-      <input id="account-username" v-model="accountUsernameDraft" autocomplete="username" maxlength="48" required placeholder="请输入新用户名" />
-      <p v-if="isMock" class="account-editor-note">浏览器预览不连接账户服务，不会修改真实账号。</p>
-      <p v-if="accountError" class="error-note" role="alert">{{ accountError }}</p>
-      <div class="modal-actions">
-        <button class="secondary-button" type="button" @click="closeAccountDialog">取消</button>
-        <button class="primary-button" type="submit" :disabled="accountBusy">{{ accountBusy ? "正在保存…" : "保存用户名" }}</button>
-      </div>
-    </form>
-    <form
-      v-else
-      class="confirm-modal account-editor-form"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="account-password-title"
-      novalidate
-      @submit.prevent="saveAccountPassword"
-    >
-      <button class="modal-close" type="button" aria-label="关闭" @click="closeAccountDialog">×</button>
-      <div class="modal-icon"><LockKeyhole :size="19" /></div>
-      <h2 id="account-password-title">修改登录密码</h2>
-      <p>为保护账号，需要当前密码和发送到绑定邮箱的 6 位验证码。验证码 5 分钟内有效。</p>
-      <label class="field-label" for="account-old-password">当前密码</label>
-      <input id="account-old-password" v-model="accountOldPassword" type="password" autocomplete="current-password" required />
-      <label class="field-label" for="account-new-password">新密码</label>
-      <input id="account-new-password" v-model="accountNewPassword" type="password" autocomplete="new-password" minlength="8" maxlength="64" required placeholder="8–64 位，含大小写字母、数字和特殊字符" />
-      <label class="field-label" for="account-confirm-password">确认新密码</label>
-      <input id="account-confirm-password" v-model="accountConfirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="64" required />
-      <label class="field-label" for="account-verification-code">邮箱验证码</label>
-      <div class="account-code-row">
-        <input id="account-verification-code" v-model="accountVerificationCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required placeholder="请输入 6 位验证码" />
-        <button class="secondary-button compact" type="button" :disabled="accountBusy || accountCodeSent" @click="sendAccountChangeCode">{{ accountBusy ? "发送中…" : accountCodeSent ? "已发送" : "获取验证码" }}</button>
-      </div>
-      <p v-if="isMock" class="account-editor-note">浏览器预览不发送验证码，也不会修改真实账号。</p>
-      <p v-if="accountError" class="error-note" role="alert">{{ accountError }}</p>
-      <div class="modal-actions">
-        <button class="secondary-button" type="button" @click="closeAccountDialog">取消</button>
-        <button class="primary-button" type="submit" :disabled="accountBusy">{{ accountBusy ? "正在保存…" : "确认修改" }}</button>
-      </div>
-    </form>
   </div>
   <div v-if="pendingConfirmation" class="modal-backdrop" @keydown="modalKeys">
     <section

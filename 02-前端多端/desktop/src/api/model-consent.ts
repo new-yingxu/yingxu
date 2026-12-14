@@ -1,4 +1,4 @@
-import { CloudError } from './cloud'
+import { CloudError } from './model-error'
 import type { ModelService, ModelStatus } from './contracts'
 export interface ModelPlan {
   readonly query: string

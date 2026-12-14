@@ -1,7 +1,7 @@
 // 真实本机备份链路（非演示）：目录授权 → 扫描 → 计划 → 任务 → 校验副本 → 网盘排队。
 // 所有调用都走原生宿主；浏览器环境一律拒绝，避免把演示数据当作真实结果。
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { nativeCoreRequest } from './nativeAuth'
+import { nativeCoreRequest } from './native-core'
 
 export type PickedDirectory = { path: string; purpose: 'source' | 'destination' }
 

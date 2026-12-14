@@ -11,7 +11,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "02-前端多端/site" / "assets" / "icon-512.png"
-ICON_DIR = ROOT / "04-后端业务与Agent服务/backend" / "tauri-host" / "icons"
+ICON_DIR = ROOT / "04-后端业务与 Agent 服务/backend" / "tauri-host" / "icons"
 SITE_ASSETS = ROOT / "02-前端多端/site" / "assets"
 DESKTOP_UI_PUBLIC = ROOT / "02-前端多端/desktop" / "public"
 PREVIEW = ROOT / "01-需求与架构设计/品牌" / "预览" / "icon-preview.png"

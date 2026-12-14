@@ -3,7 +3,7 @@ import shutil
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SERVICE = REPO_ROOT / "04-后端业务与Agent服务" / "cloud"
+SERVICE = REPO_ROOT / "04-后端业务与 Agent 服务" / "cloud"
 CONTRACTS = REPO_ROOT / "05-中间件与通信" / "contracts"
 OUTPUT = Path(__file__).resolve().parent / "build"
 

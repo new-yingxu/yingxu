@@ -41,9 +41,9 @@ async function save() {
   try {
     state.value = await props.service.save(provider.value, model.value.trim(), apiKey.value.trim())
     apiKey.value = ''
-    notice.value = '已保存到系统钥匙串。本机 Agent 已切换到该云端模型；不会创建影序账号或启用影序云同步。保存时没有发送测试请求。'
+    notice.value = '已保存到系统钥匙串。本机 Agent 已切换到该云端模型。保存时没有发送测试请求。'
     emit('updated')
-  } catch { failure.value = '保存失败。请检查系统钥匙串是否可用，密钥未发送到影序云端。' }
+  } catch { failure.value = '保存失败。请检查系统钥匙串是否可用。' }
   finally { busy.value = false }
 }
 async function remove() {
@@ -59,12 +59,12 @@ onMounted(() => void refresh())
 
 <template>
   <section v-if="service" class="provider-settings" aria-labelledby="byok-title">
-    <div class="provider-heading"><div><p class="eyebrow">无需影序账号 · 用户自带 API Key</p><h3 id="byok-title">云端模型</h3><p>Agent 编排、资料库检索和文件操作仍在本机；模型请求由本机直接发送给 DeepSeek 或通义千问。</p></div><button class="text-button" :disabled="busy" @click="refresh">刷新</button></div>
+    <div class="provider-heading"><div><p class="eyebrow">自带 API Key</p><h3 id="byok-title">云端模型</h3><p>Agent 编排、资料库检索和文件操作仍在本机；模型请求由本机直接发送给 DeepSeek 或通义千问。</p></div><button class="text-button" :disabled="busy" @click="refresh">刷新</button></div>
     <p class="provider-state" role="status">{{ busy ? '处理中…' : state?.configured && state.provider !== 'ollama' ? `当前已配置：${providerName(state.provider)} · ${state.model}（密钥在系统钥匙串）` : state?.cloudKeyStored ? `当前使用本机模型 ${state.localModel || 'Ollama'}；云端 Key 已保留，可在 Agent 输入栏切换。` : `当前使用本机模型 ${state?.localModel || 'Ollama'}；尚未配置云端 Key。` }}</p>
     <div class="provider-form">
       <label><span>模型平台</span><select :value="provider" :disabled="busy" @change="chooseProvider(($event.target as HTMLSelectElement).value as 'dashscope'|'deepseek')"><option value="deepseek">DeepSeek 开放平台</option><option value="dashscope">通义千问（阿里云百炼）</option></select></label>
       <label><span>模型名称</span><input v-model="model" autocomplete="off" :disabled="busy" :placeholder="provider === 'deepseek' ? 'deepseek-flash' : 'qwen-plus'"></label>
-      <label class="key-field"><span>API Key</span><input v-model="apiKey" type="password" autocomplete="new-password" :disabled="busy" placeholder="粘贴你的 API Key；不会保存到浏览器或影序云端"></label>
+      <label class="key-field"><span>API Key</span><input v-model="apiKey" type="password" autocomplete="new-password" :disabled="busy" placeholder="粘贴你的 API Key；不会保存到浏览器"></label>
       <button class="primary-button" :disabled="busy || !apiKey.trim() || !model.trim()" @click="save">{{ busy ? '保存中…' : '保存并启用' }}</button>
     </div>
     <p v-if="failure" class="provider-error" role="alert">{{ failure }}</p><p v-else-if="notice" class="provider-notice" role="status">{{ notice }}</p>

@@ -20,9 +20,33 @@ venv/
 !.env.example
 
 # 各子项目自身 .gitignore 也覆盖了：
-#   04-后端业务与Agent服务/backend/target/
+#   04-后端业务与 Agent 服务/backend/target/
 #   02-前端多端/desktop/node_modules/   02-前端多端/desktop/dist/
 #   12-本地运行/云端部署上下文/build/    function-build/
 
 # 工作区 agent 数据（本地保留，不入库）
 .workbuddy/
+
+# 项目本地运行，保留目录内的说明与脚本。
+/12-本地运行/配置/
+/12-本地运行/依赖/
+/12-本地运行/缓存/
+/12-本地运行/数据/
+/12-本地运行/资料/
+/12-本地运行/构建产物/
+/12-本地运行/发布包/
+/12-本地运行/验收产物/
+/12-本地运行/日志/
+/影序.app
+/.venv-build/
+**/target/
+**/dist/
+**/node_modules/
+
+
+**/dist
+**/target
+**/node_modules
+
+# Agent sidecar 由发布流程按平台构建。
+/04-后端业务与 Agent 服务/backend/tauri-host/agent-sidecar/yingxu-local-agent/

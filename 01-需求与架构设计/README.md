@@ -33,7 +33,7 @@
 ## 相关
 
 - 共享协议 schema：[`05-中间件与通信/contracts/`](../05-中间件与通信/contracts/)
-- 云端服务源码说明：[`04-后端业务与Agent服务/cloud/README.md`](../04-后端业务与Agent服务/cloud/README.md)
+- 云端服务源码说明：[`04-后端业务与 Agent 服务/cloud/README.md`](<../04-后端业务与 Agent 服务/cloud/README.md>)
 - 云端部署上下文：[`12-本地运行/云端部署上下文/README.md`](../12-本地运行/云端部署上下文/README.md)
 - 老仓库议题与 PR 归档：[`归档-老仓库议题与PR.md`](归档-老仓库议题与PR.md)
 

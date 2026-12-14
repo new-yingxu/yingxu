@@ -1,4 +1,4 @@
-import type { AppSettings, ArchiveTask, AuditResult, AgentReply, DeliveryPackage, DesktopApi, Device, MediaFile, NamePreset, TaskState, UserSession, QuarantineItem, VolumeCard } from './contracts'
+import type { AppSettings, ArchiveTask, AuditResult, AgentReply, DeliveryPackage, DesktopApi, MediaFile, NamePreset, TaskState, QuarantineItem, VolumeCard } from './contracts'
 import type { LocalFileActionPreview, LocalFileActionReceipt } from './local-file-actions'
 
 const demoVolumes: VolumeCard[] = [
@@ -21,15 +21,9 @@ const taskData: ArchiveTask[] = [
   { id: 'YX-20250421-009', name: '山野纪行 · 年度整理', state: 'success', createdAt: '昨天 16:28', files: 842, size: '28.4 GB', progress: 100, speed: '—', phase: '已完成', source: 'CFexpress/PRIVATE', destinations: [{ id: 'local', name: '本机硬盘', state: 'success', progress: 100 }, { id: 'baidu', name: '百度网盘', state: 'success', progress: 100 }] },
   { id: 'YX-20250419-003', name: '城市漫步 · 副本同步', state: 'partial', createdAt: '4 月 19 日', files: 324, size: '12.1 GB', progress: 100, speed: '—', phase: '部分完成', source: '移动硬盘/DCIM', destinations: [{ id: 'local', name: '本机硬盘', state: 'success', progress: 100 }] },
 ]
-const devices: Device[] = [
-  { id: 'mac-1', name: 'Mac Studio · 影序桌面', platform: 'macOS', online: true, lastSeen: '当前设备', current: true },
-  { id: 'phone-1', name: 'iPhone 16 Pro · Pocket', platform: 'iOS', online: true, lastSeen: '刚刚' },
-  { id: 'win-1', name: '摄影工作站', platform: 'Windows', online: false, lastSeen: '昨天 21:14' },
-]
-const defaultSettings: AppSettings = { theme: 'light', startOnLogin: true, backgroundOnClose: true, verify: true, autoAnalyze: true, similarity: 88, maxUploadMbps: 0, syncHistory: true, syncAgent: true, syncThumbnails: true, syncPaths: false, webhookEnabled: false, webhookUrl: '', aiProvider: '本地规则优先' }
+const defaultSettings: AppSettings = { theme: 'light', startOnLogin: true, backgroundOnClose: true, verify: true, autoAnalyze: true, similarity: 88, maxUploadMbps: 0 }
 let settings = { ...defaultSettings }
 let tasks = taskData.map(task => structuredClone(task))
-let lastSession: UserSession | null = null
 let presets: NamePreset[] = [
   { id: 'preset-camera', name: '相机导入 · 默认规则', pattern: '日期 / 事件 / 设备', isDefault: true },
   { id: 'preset-client', name: '客户交付', pattern: '客户 / 项目 / 日期', isDefault: false },
@@ -91,20 +85,6 @@ export function createMockApi(): DesktopApi {
       },
       async listQuarantine() { await delay(40); return demoQuarantine.map((item) => ({ ...item })) },
     },
-    auth: {
-      configuration() { return { ready: false, emailOtp: false, usernamePassword: false, reason: "浏览器预览不会连接 CloudBase 或发送真实验证码。" } },
-      async sendEmailCode() { throw new Error("浏览器预览不会发送真实邮箱验证码。") },
-      async registerEmail() { throw new Error("浏览器预览不会创建真实账号。") },
-      async resetPassword() { throw new Error("浏览器预览不会重置真实账号密码。") },
-      async restore() { await delay(80); return lastSession },
-      async login(method, identifier) {
-        await delay(260)
-        if (!identifier.trim()) throw new Error('请填写登录信息。')
-        lastSession = { userId: 'demo-user-01', displayName: identifier.includes('@') ? identifier.split('@')[0] : '影序用户', email: identifier.includes('@') ? identifier : 'demo@yingxu.app', deviceId: 'mac-1', expiresAt: new Date(Date.now() + 86400000).toISOString() }
-        return lastSession
-      },
-      async logout() { lastSession = null; await delay(80) },
-    },
     workbench: { async snapshot() { await delay(); return { tasks: tasks.slice(0, 3), fileCount: 2486, totalSize: '1.28 TB', destinations: 2, reviewCount: 36 } } },
     backup: {
       async scan(source) { await delay(340); const mount = source || '/Volumes/SD_CARD/DCIM'; return { sources: [{ id: 'sd-1', name: mount.split(/[\\/]/).filter(Boolean).pop() || 'SD_CARD', path: mount, files: 1248, size: '42.8 GB', free: '84.6 GB' }] } },
@@ -152,11 +132,6 @@ export function createMockApi(): DesktopApi {
         return { text: proposedAction ? '我先列出操作对象和目标。确认后才会执行；本次为演示，不会修改文件。' : matches.length ? `演示检索到 ${matches.length} 个匹配素材。真实检索会返回文件 ID、匹配原因与本地元数据。` : '我可以按文件名、日期、设备、地点和归档记录检索。当前结果为演示数据。', matches: matches.map(media => ({ kind: "media" as const, media })), proposedAction }
       },
       async confirm(_id, accepted) { await delay(180); return accepted ? '演示操作已确认；真实文件操作尚未接入。' : '已取消演示操作，文件未变更。' },
-    },
-    account: {
-      async devices() { await delay(100); return devices },
-      async revoke(id) { await delay(100); const device = devices.find(item => item.id === id); if (device) device.online = false },
-      async updateSync(next) { settings = { ...settings, ...next }; await delay(100) },
     },
     settings: {
       async get() { await delay(70); return { ...settings } },

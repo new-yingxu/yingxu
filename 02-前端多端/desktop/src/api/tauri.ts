@@ -16,7 +16,6 @@ import type {
 } from "./contracts";
 import { ACTION_WINDOW_MS, createLocalAgentService, type LocalActionReceipt, type LocalOpenPlan, type LocalTurnRequest, type LocalTurnResponse, type LocalToolResult } from "./local-agent";
 import { confirmLocalFileAction, prepareLocalFileAction, selectLocalDirectory } from "./local-file-actions";
-import { createNativeAuthService } from "./native-auth-service";
 import { formatBytes, formatTime, mapJob, mapMedia } from "./format";
 import type { RawJob, RawMedia } from "./format";
 export class ApiError extends Error {
@@ -137,7 +136,6 @@ export function createTauriApi(options: Options = {}): AppApi {
   const pendingStarts = new Map<string, { plan: Plan; key: string }>();
   const writeKeys = new Map<string, string>();
   let counter = 0;
-  const cloudAuth = createNativeAuthService();
   let lastIndex: IndexResult | null = null;
   const eventListen = options.listen || listen;
   const localAgent = createLocalAgentService({
@@ -414,15 +412,6 @@ export function createTauriApi(options: Options = {}): AppApi {
       save: (provider, model, apiKey) => invoke<ModelProviderConfig>("agent_model_provider_config", { action: "save", provider, model, apiKey }),
       remove: () => invoke<ModelProviderConfig>("agent_model_provider_config", { action: "remove" }),
     },
-    auth: {
-      configuration: () => cloudAuth.configuration(),
-      sendEmailCode: (email, purpose, registration) => cloudAuth.sendEmailCode(email, purpose, registration),
-      registerEmail: (input) => cloudAuth.registerEmail(input),
-      resetPassword: (input) => cloudAuth.resetPassword(input),
-      restore: () => cloudAuth.restore(),
-      login: (method, identifier, proof) => cloudAuth.login(method, identifier, proof),
-      logout: () => cloudAuth.logout(),
-    },
     workbench: {
       async snapshot() {
         const s = await rpc<{
@@ -540,17 +529,6 @@ export function createTauriApi(options: Options = {}): AppApi {
     agent: {
       ask: localAgent.ask,
       confirm: localAgent.confirm,
-    },
-    account: {
-      devices: () => rpc("account.devices"),
-      revoke: (deviceId) => rpc("account.revoke", { deviceId }),
-      updateSync: () =>
-        Promise.reject(
-          new ApiError(
-            "CLOUD_ADAPTER_NOT_CONNECTED",
-            "云端同步偏好尚未连接；本机设置不能代表远端已更新",
-          ),
-        ),
     },
     settings: {
       get: () => rpc("settings.get"),
