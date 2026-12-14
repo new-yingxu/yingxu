@@ -23,6 +23,7 @@ permissions:
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
   REPO: ${{ github.repository }}
+  PYTHONUTF8: "1"
   PROJECT_PATH: "04-后端业务与 Agent 服务/backend/tauri-host"
 
 jobs:

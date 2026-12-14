@@ -11,7 +11,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICE = ROOT / "cloud-service"
+SERVICE = ROOT / "04-后端业务与 Agent 服务" / "cloud"
 APP_NAME = "yingxu-local-agent"
 PINNED_PYINSTALLER = "6.22.3"
 
@@ -55,7 +55,7 @@ def build(output: Path) -> Path:
         from PyInstaller.__main__ import run as pyinstaller_run
         from PyInstaller import __version__ as pyinstaller_version
     except ImportError as exc:
-        raise SystemExit("install cloud-service/requirements.desktop-build.txt into the runtime build environment") from exc
+        raise SystemExit("请先在构建环境安装 Agent 的 requirements.desktop-build.txt") from exc
     if pyinstaller_version != PINNED_PYINSTALLER:
         raise SystemExit(f"PyInstaller {PINNED_PYINSTALLER} required; found {pyinstaller_version}")
     output = output.resolve()
