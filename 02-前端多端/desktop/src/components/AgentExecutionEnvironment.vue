@@ -11,7 +11,7 @@ const timedOut = ref(false)
 const failure = ref('')
 const mounted = ref(true)
 const statusView = computed(() => timedOut.value
-  ? { label: '本机 Agent 检查超时', detail: '系统凭据库没有及时返回。模型请求尚未发送；请处理系统提示后重启影序再检查。', ready: false, availability: 'sidecar_unavailable' as const }
+  ? { label: '本机 Agent 检查超时', detail: '本机凭据读取超时。模型请求尚未发送；请稍后重试或重启影序再检查。', ready: false, availability: 'sidecar_unavailable' as const }
   : localAgentStatusView(status.value, !!props.service))
 const providerName = (provider: string) => provider === 'deepseek' ? 'DeepSeek' : provider === 'dashscope' ? '通义千问' : '本机 Ollama'
 const destination = computed(() => status.value?.configured && status.value.provider !== 'ollama'

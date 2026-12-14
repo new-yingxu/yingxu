@@ -629,13 +629,20 @@ export function createTauriApi(options: Options = {}): AppApi {
       tasks: () => rpc<NetdiskTask[]>("netdisk.tasks"),
       async beginAuth(provider) {
         const p = await approved(provider);
-        await consent({ title: "连接个人网盘", description: "将在系统浏览器授权，凭据由后端保存到系统安全存储；此操作不上传文件。", rows: [{ label: "网盘", value: p.display }] });
+        await consent({ title: "连接个人网盘", description: "将在系统浏览器授权，凭据由后端保存在本机凭据文件（仅当前用户可读）；此操作不上传文件。", rows: [{ label: "网盘", value: p.display }] });
         const result = await rpc<{authorizeUrl: string; expiresInSeconds: number}>("netdisk.beginAuth", {provider});
         const url = new URL(result.authorizeUrl);
         if (provider !== "baidu" || url.protocol !== "https:" || url.hostname !== "openapi.baidu.com" || url.pathname !== "/oauth/2.0/authorize") throw new ApiError("INVALID_AUTH_URL", "授权地址不在允许的官方范围内");
         return result;
       },
       authPoll: provider => rpc("netdisk.authPoll", {provider}),
+      async openAuthorize(url) {
+        const target = new URL(url);
+        if (target.protocol !== "https:" || target.hostname !== "openapi.baidu.com" || target.pathname !== "/oauth/2.0/authorize") {
+          throw new ApiError("INVALID_AUTH_URL", "授权地址不在允许的官方范围内");
+        }
+        await invoke("open_authorize_url", { url });
+      },
       async completeAuth(provider) { await approved(provider); await rpc("netdisk.completeAuth", {provider, code: ""}); },
       async enqueue(provider, file) {
         const p = await approved(provider, true);

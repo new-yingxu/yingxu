@@ -25,7 +25,7 @@ async function refresh() {
   } catch (error) {
     failure.value = error instanceof Error && error.message.startsWith('DESKTOP_STATUS_TIMEOUT:')
       ? error.message.slice('DESKTOP_STATUS_TIMEOUT: '.length)
-      : '读取系统钥匙串中的模型设置失败。'
+      : '读取本机保存的模型设置失败。'
   }
   finally { busy.value = false }
 }
@@ -41,17 +41,17 @@ async function save() {
   try {
     state.value = await props.service.save(provider.value, model.value.trim(), apiKey.value.trim())
     apiKey.value = ''
-    notice.value = '已保存到系统钥匙串。本机 Agent 已切换到该云端模型。保存时没有发送测试请求。'
+    notice.value = '已保存到本机凭据文件（仅当前用户可读）。本机 Agent 已切换到该云端模型。保存时没有发送测试请求。'
     emit('updated')
-  } catch { failure.value = '保存失败。请检查系统钥匙串是否可用。' }
+  } catch { failure.value = '保存失败。请检查应用数据目录是否可写。' }
   finally { busy.value = false }
 }
 async function remove() {
   if (!props.service || busy.value) return
-  if (!window.confirm('移除系统钥匙串中的云端模型 Key，并恢复本机 Ollama？')) return
+  if (!window.confirm('移除本机保存的云端模型 Key，并恢复本机本地模型？')) return
   busy.value = true; failure.value = ''; notice.value = ''
   try { state.value = await props.service.remove(); provider.value = 'dashscope'; model.value = 'qwen-plus'; notice.value = '已移除云端模型 Key；Agent 将恢复为本机 Ollama。'; emit('updated') }
-  catch { failure.value = '无法从系统钥匙串移除模型 Key。' }
+  catch { failure.value = '无法移除本机保存的模型 Key。' }
   finally { busy.value = false }
 }
 onMounted(() => void refresh())
@@ -60,7 +60,7 @@ onMounted(() => void refresh())
 <template>
   <section v-if="service" class="provider-settings" aria-labelledby="byok-title">
     <div class="provider-heading"><div><p class="eyebrow">自带 API Key</p><h3 id="byok-title">云端模型</h3><p>Agent 编排、资料库检索和文件操作仍在本机；模型请求由本机直接发送给 DeepSeek 或通义千问。</p></div><button class="text-button" :disabled="busy" @click="refresh">刷新</button></div>
-    <p class="provider-state" role="status">{{ busy ? '处理中…' : state?.configured && state.provider !== 'ollama' ? `当前已配置：${providerName(state.provider)} · ${state.model}（密钥在系统钥匙串）` : state?.cloudKeyStored ? `当前使用本机模型 ${state.localModel || 'Ollama'}；云端 Key 已保留，可在 Agent 输入栏切换。` : `当前使用本机模型 ${state?.localModel || 'Ollama'}；尚未配置云端 Key。` }}</p>
+    <p class="provider-state" role="status">{{ busy ? '处理中…' : state?.configured && state.provider !== 'ollama' ? `当前已配置：${providerName(state.provider)} · ${state.model}（密钥存于本机凭据文件）` : state?.cloudKeyStored ? `当前使用本机模型 ${state.localModel || 'Ollama'}；云端 Key 已保留，可在 Agent 输入栏切换。` : `当前使用本机模型 ${state?.localModel || 'Ollama'}；尚未配置云端 Key。` }}</p>
     <div class="provider-form">
       <label><span>模型平台</span><select :value="provider" :disabled="busy" @change="chooseProvider(($event.target as HTMLSelectElement).value as 'dashscope'|'deepseek')"><option value="deepseek">DeepSeek 开放平台</option><option value="dashscope">通义千问（阿里云百炼）</option></select></label>
       <label><span>模型名称</span><input v-model="model" autocomplete="off" :disabled="busy" :placeholder="provider === 'deepseek' ? 'deepseek-flash' : 'qwen-plus'"></label>

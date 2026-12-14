@@ -12,7 +12,7 @@ const controller=props.service ? createModelConsent(props.service) : null
 const status=ref<ModelStatus|null>(null), busy=ref(false), plan=ref<ModelPlan|null>(null)
 const statusTimedOut=ref(false)
 const statusView=computed(()=>statusTimedOut.value
- ? { label:'本机 Agent 检查超时', detail:'macOS 系统凭据库没有返回。模型请求尚未发送；为避免重复访问，本次不再自动重试。处理系统提示后重启应用再检查。', ready:false, availability:'sidecar_unavailable' as const }
+ ? { label:'本机 Agent 检查超时', detail:'本机凭据读取超时。模型请求尚未发送；为避免重复访问，本次不再自动重试，请稍后重试或重启应用再检查。', ready:false, availability:'sidecar_unavailable' as const }
  : localAgentStatusView(status.value,!!controller))
 const activeProvider=computed(()=>status.value?.configured ? status.value.provider : 'ollama')
 const providerName=(value:string)=>value==='deepseek'?'DeepSeek':value==='dashscope'?'通义千问':'本机 Ollama'

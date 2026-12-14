@@ -130,7 +130,7 @@ export function withLocalAgentStatusTimeout<T>(read: () => Promise<T>, timeoutMs
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new CloudError(
       'LOCAL_AGENT_STATUS_TIMEOUT',
-      '本机 Agent 状态查询超时，尚未发起模型调用。为避免重复访问系统凭据库，本次已停止自动检查。',
+      '本机 Agent 状态查询超时，尚未发起模型调用。为避免重复读取本机凭据，本次已停止自动检查。',
       0,
       false,
     )), timeoutMs)
@@ -150,7 +150,7 @@ export function localAgentStatusView(status: ModelStatus | null, connected = tru
   if (!connected || !status) return { label: '状态待确认', detail: '无法读取本机 Agent 状态。刷新后再试；不会切换到云端模型。', ready: false, availability: 'unknown' }
   switch (status.availability) {
     case 'ready': return { label: `已就绪${status.configured ? ` · ${status.model}` : ''}`, detail: '本机 Agent 与 Ollama 可用。每次运行前仍需你确认。', ready: status.configured, availability: 'ready' }
-    case 'configured': return { label: `云端模型已配置${status.configured ? ` · ${status.model}` : ''}`, detail: `本机 Agent 已连接 ${status.configured ? status.provider : '用户选择的供应商'}。模型密钥保存在系统钥匙串；发送查询前会展示数据范围并逐次确认。`, ready: status.configured, availability: 'configured' }
+    case 'configured': return { label: `云端模型已配置${status.configured ? ` · ${status.model}` : ''}`, detail: `本机 Agent 已连接 ${status.configured ? status.provider : '用户选择的供应商'}。模型密钥保存在本机凭据文件（仅当前用户可读）；发送查询前会展示数据范围并逐次确认。`, ready: status.configured, availability: 'configured' }
     case 'model_not_installed': return { label: '模型未安装', detail: `本机 Ollama 正在运行，但没有找到所需模型${status.configured ? `：${status.model}` : ''}。安装模型后刷新状态。`, ready: false, availability: 'model_not_installed' }
     case 'ollama_unavailable': return { label: 'Ollama 未运行', detail: '未检测到本机 Ollama 服务。启动 Ollama 后刷新状态。不会自动改用云端模型。', ready: false, availability: 'ollama_unavailable' }
     case 'sidecar_unavailable': return { label: '本机 Agent 服务不可用', detail: '影序本机 Agent 未连接。请重启应用后刷新状态；不会自动改用云端模型。', ready: false, availability: 'sidecar_unavailable' }

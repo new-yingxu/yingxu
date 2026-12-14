@@ -30,6 +30,7 @@ use yingxu_core::{
 use zeroize::{Zeroize, Zeroizing};
 
 mod baidu;
+mod secrets;
 
 #[tauri::command]
 async fn baidu_request(
@@ -123,10 +124,8 @@ fn local_agent_unavailable() -> serde_json::Value {
     })
 }
 
-const MODEL_CREDENTIAL_SERVICE: &str = "app.yingxu.desktop.next.agent-model";
 const MODEL_CREDENTIAL_ACCOUNT: &str = "byok-profile";
 const LOCAL_MODEL_ACCOUNT: &str = "local-model-profile";
-const ACTIVE_MODEL_ACCOUNT: &str = "active-provider";
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -144,15 +143,13 @@ impl Drop for ModelProviderProfile {
 }
 
 fn read_model_provider_profile() -> Result<Option<ModelProviderProfile>, CoreError> {
-    let entry = keyring::Entry::new(MODEL_CREDENTIAL_SERVICE, MODEL_CREDENTIAL_ACCOUNT)
-        .map_err(|_| CoreError::new("MODEL_KEYSTORE_UNAVAILABLE", "系统凭据库不可用"))?;
-    let raw = match entry.get_password() {
-        Ok(value) => Zeroizing::new(value),
-        Err(keyring::Error::NoEntry) => return Ok(None),
+    let raw = match secrets::get("model/byok-profile") {
+        Ok(Some(value)) => Zeroizing::new(value),
+        Ok(None) => return Ok(None),
         Err(_) => {
             return Err(CoreError::new(
                 "MODEL_KEYSTORE_UNAVAILABLE",
-                "无法读取系统凭据库",
+                "无法读取本机凭据文件",
             ));
         }
     };
@@ -162,15 +159,13 @@ fn read_model_provider_profile() -> Result<Option<ModelProviderProfile>, CoreErr
 }
 
 fn read_local_model_profile() -> Result<Option<ModelProviderProfile>, CoreError> {
-    let entry = keyring::Entry::new(MODEL_CREDENTIAL_SERVICE, LOCAL_MODEL_ACCOUNT)
-        .map_err(|_| CoreError::new("MODEL_KEYSTORE_UNAVAILABLE", "系统凭据库不可用"))?;
-    let raw = match entry.get_password() {
-        Ok(value) => Zeroizing::new(value),
-        Err(keyring::Error::NoEntry) => return Ok(None),
+    let raw = match secrets::get("model/local-model-profile") {
+        Ok(Some(value)) => Zeroizing::new(value),
+        Ok(None) => return Ok(None),
         Err(_) => {
             return Err(CoreError::new(
                 "MODEL_KEYSTORE_UNAVAILABLE",
-                "无法读取系统凭据库",
+                "无法读取本机凭据文件",
             ));
         }
     };
@@ -200,42 +195,34 @@ fn valid_local_model_name(model: &str) -> bool {
 }
 
 fn read_active_model_provider() -> Result<Option<String>, CoreError> {
-    let entry = keyring::Entry::new(MODEL_CREDENTIAL_SERVICE, ACTIVE_MODEL_ACCOUNT)
-        .map_err(|_| CoreError::new("MODEL_KEYSTORE_UNAVAILABLE", "系统凭据库不可用"))?;
-    match entry.get_password() {
-        Ok(value) if ["ollama", "dashscope", "deepseek"].contains(&value.as_str()) => {
+    match secrets::get("model/active-provider") {
+        Ok(Some(value)) if ["ollama", "dashscope", "deepseek"].contains(&value.as_str()) => {
             Ok(Some(value))
         }
-        Ok(_) => Err(CoreError::new(
+        Ok(Some(_)) => Err(CoreError::new(
             "MODEL_CONFIGURATION_INVALID",
             "当前模型选择无效",
         )),
-        Err(keyring::Error::NoEntry) => Ok(None),
+        Ok(None) => Ok(None),
         Err(_) => Err(CoreError::new(
             "MODEL_KEYSTORE_UNAVAILABLE",
-            "无法读取系统凭据库",
+            "无法读取本机凭据文件",
         )),
     }
 }
 
 fn set_active_model_provider(provider: &str) -> Result<(), CoreError> {
-    let entry = keyring::Entry::new(MODEL_CREDENTIAL_SERVICE, ACTIVE_MODEL_ACCOUNT)
-        .map_err(|_| CoreError::new("MODEL_KEYSTORE_UNAVAILABLE", "系统凭据库不可用"))?;
-    entry
-        .set_password(provider)
+    secrets::set("model/active-provider", provider)
         .map_err(|_| CoreError::new("MODEL_KEYSTORE_UNAVAILABLE", "无法保存当前模型选择"))
 }
 
 fn store_model_profile(account: &str, profile: &ModelProviderProfile) -> Result<(), CoreError> {
-    let entry = keyring::Entry::new(MODEL_CREDENTIAL_SERVICE, account)
-        .map_err(|_| CoreError::new("MODEL_KEYSTORE_UNAVAILABLE", "系统凭据库不可用"))?;
     let serialized = Zeroizing::new(
         serde_json::to_string(profile)
             .map_err(|_| CoreError::new("MODEL_CONFIGURATION_INVALID", "模型配置无法保存"))?,
     );
-    entry
-        .set_password(&serialized)
-        .map_err(|_| CoreError::new("MODEL_KEYSTORE_UNAVAILABLE", "无法保存到系统凭据库"))
+    secrets::set(&format!("model/{account}"), &serialized)
+        .map_err(|_| CoreError::new("MODEL_KEYSTORE_UNAVAILABLE", "无法保存到本机凭据文件"))
 }
 
 #[derive(Clone)]
@@ -370,8 +357,6 @@ async fn agent_model_provider_config(
         ));
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let entry = keyring::Entry::new(MODEL_CREDENTIAL_SERVICE, MODEL_CREDENTIAL_ACCOUNT)
-            .map_err(|_| CoreError::new("MODEL_KEYSTORE_UNAVAILABLE", "系统凭据库不可用"))?;
         let state = app.state::<HostState>();
         match action.as_str() {
             "status" => {
@@ -381,11 +366,11 @@ async fn agent_model_provider_config(
                     || (snapshot.active.is_none() && snapshot.cloud.is_some())
                 {
                     let value = snapshot.cloud.ok_or_else(|| CoreError::new("MODEL_CONFIGURATION_INVALID", "云端模型配置不存在"))?;
-                    Ok(serde_json::json!({"configured": true, "provider": &value.provider, "model": &value.model, "secretStorage": "os_keychain", "cloudKeyStored": true, "localModel": local_model, "cloudProvider": &value.provider, "cloudModel": &value.model}))
+                    Ok(serde_json::json!({"configured": true, "provider": &value.provider, "model": &value.model, "secretStorage": "local_file", "cloudKeyStored": true, "localModel": local_model, "cloudProvider": &value.provider, "cloudModel": &value.model}))
                 } else {
                     let cloud_provider = snapshot.cloud.as_ref().map(|value| value.provider.as_str());
                     let cloud_model = snapshot.cloud.as_ref().map(|value| value.model.as_str());
-                    Ok(serde_json::json!({"configured": false, "provider": "ollama", "model": local_model.clone(), "secretStorage": "os_keychain", "cloudKeyStored": snapshot.cloud.is_some(), "localModel": local_model, "cloudProvider": cloud_provider, "cloudModel": cloud_model}))
+                    Ok(serde_json::json!({"configured": false, "provider": "ollama", "model": local_model.clone(), "secretStorage": "local_file", "cloudKeyStored": snapshot.cloud.is_some(), "localModel": local_model, "cloudProvider": cloud_provider, "cloudModel": cloud_model}))
                 }
             }
             "save" => {
@@ -398,7 +383,7 @@ async fn agent_model_provider_config(
                 set_active_model_provider(provider)?;
                 invalidate_model_credential_snapshot();
                 restart_local_agent_if_running(&state)?;
-                Ok(serde_json::json!({"configured": true, "provider": provider, "model": model, "secretStorage": "os_keychain", "cloudKeyStored": true}))
+                Ok(serde_json::json!({"configured": true, "provider": provider, "model": model, "secretStorage": "local_file", "cloudKeyStored": true}))
             }
             "select_local_model" => {
                 let model = model.as_deref().unwrap_or_default();
@@ -411,7 +396,7 @@ async fn agent_model_provider_config(
                 set_active_model_provider("ollama")?;
                 invalidate_model_credential_snapshot();
                 restart_local_agent_if_running(&state)?;
-                Ok(serde_json::json!({"configured": false, "provider": "ollama", "model": model, "secretStorage": "os_keychain", "cloudKeyStored": cloud_key_stored, "localModel": model}))
+                Ok(serde_json::json!({"configured": false, "provider": "ollama", "model": model, "secretStorage": "local_file", "cloudKeyStored": cloud_key_stored, "localModel": model}))
             }
             "activate_cloud_model" => {
                 let snapshot = model_credential_snapshot()?;
@@ -420,18 +405,16 @@ async fn agent_model_provider_config(
                 restart_local_agent_if_running(&state)?;
                 invalidate_model_credential_snapshot();
                 let local = snapshot.local;
-                Ok(serde_json::json!({"configured": true, "provider": &value.provider, "model": &value.model, "secretStorage": "os_keychain", "cloudKeyStored": true, "localModel": local.map_or_else(|| "qwen2.5:7b".to_string(), |profile| profile.model.clone()), "cloudProvider": &value.provider, "cloudModel": &value.model}))
+                Ok(serde_json::json!({"configured": true, "provider": &value.provider, "model": &value.model, "secretStorage": "local_file", "cloudKeyStored": true, "localModel": local.map_or_else(|| "qwen2.5:7b".to_string(), |profile| profile.model.clone()), "cloudProvider": &value.provider, "cloudModel": &value.model}))
             }
             "remove" => {
                 let local = model_credential_snapshot()?.local;
-                match entry.delete_credential() {
-                    Ok(()) | Err(keyring::Error::NoEntry) => {},
-                    Err(_) => return Err(CoreError::new("MODEL_KEYSTORE_UNAVAILABLE", "无法从系统凭据库移除模型密钥")),
-                }
+                secrets::remove("model/byok-profile")
+                    .map_err(|_| CoreError::new("MODEL_KEYSTORE_UNAVAILABLE", "无法移除本机模型密钥"))?;
                 set_active_model_provider("ollama")?;
                 invalidate_model_credential_snapshot();
                 restart_local_agent_if_running(&state)?;
-                Ok(serde_json::json!({"configured": false, "provider": "ollama", "model": local.map_or_else(|| "qwen2.5:7b".to_string(), |value| value.model.clone()), "secretStorage": "os_keychain", "cloudKeyStored": false}))
+                Ok(serde_json::json!({"configured": false, "provider": "ollama", "model": local.map_or_else(|| "qwen2.5:7b".to_string(), |value| value.model.clone()), "secretStorage": "local_file", "cloudKeyStored": false}))
             }
             _ => Err(CoreError::new("INVALID_MODEL_ACTION", "模型配置操作无效")),
         }
@@ -464,7 +447,10 @@ fn parse_baidu_creds(path: &Path) -> Option<netdisk_baidu::Creds> {
 /// 装载内置的百度网盘应用凭证：随包 Resources → 本机开发配置 → 仓库占位文件。
 fn load_bundled_baidu_creds(app: &tauri::AppHandle) {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(path) = app.path().resolve("baidu-app.json", BaseDirectory::Resource) {
+    if let Ok(path) = app
+        .path()
+        .resolve("baidu-app.json", BaseDirectory::Resource)
+    {
         candidates.push(path);
     }
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -535,8 +521,27 @@ fn local_agent_signing_key_path() -> Option<PathBuf> {
     local_agent_data_dir().map(|dir| dir.join("local-agent-signing-key.pem"))
 }
 
+/// 应用数据根目录：与 Tauri 的 app_data_dir 同源（固定 identifier）。
+/// Windows 用 APPDATA；macOS 没有 APPDATA，必须退回 ~/Library/Application Support；
+/// Linux 用 XDG_DATA_HOME 或 ~/.local/share。
+pub(crate) fn app_support_dir() -> Option<PathBuf> {
+    if let Some(base) = std::env::var_os("APPDATA") {
+        return Some(PathBuf::from(base).join("app.yingxu.desktop.next"));
+    }
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let base = if cfg!(target_os = "macos") {
+        home.join("Library").join("Application Support")
+    } else {
+        match std::env::var_os("XDG_DATA_HOME") {
+            Some(xdg) if !xdg.is_empty() => PathBuf::from(xdg),
+            _ => home.join(".local").join("share"),
+        }
+    };
+    Some(base.join("app.yingxu.desktop.next"))
+}
+
 fn local_agent_data_dir() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|base| PathBuf::from(base).join("app.yingxu.desktop.next"))
+    app_support_dir()
 }
 
 /// 2048 位 RSA 的 PKCS#8 PEM 约 1.7k 字符，Windows 凭据管理器按 UTF-16 存
@@ -571,13 +576,6 @@ fn write_signing_key_file(pem: &str) -> Result<(), CoreError> {
 
 fn stable_agent_signing_key() -> Result<String, CoreError> {
     cached_agent_signing_key(&LOCAL_AGENT_SIGNING_KEY, || {
-        let entry = keyring::Entry::new("app.yingxu.desktop.next.local-agent", "signing-key").ok();
-        if let Some(entry) = &entry
-            && let Ok(key) = entry.get_password()
-            && signing_key_is_usable(&key)
-        {
-            return Ok(key);
-        }
         if let Some(key) = read_signing_key_file()
             && signing_key_is_usable(&key)
         {
@@ -594,9 +592,6 @@ fn stable_agent_signing_key() -> Result<String, CoreError> {
             })?
             .to_string();
         write_signing_key_file(&pem)?;
-        if let Some(entry) = &entry {
-            let _ = entry.set_password(&pem);
-        }
         Ok(pem)
     })
 }
@@ -646,10 +641,7 @@ fn spawn_local_agent_with_timeout(
 // 侧车的崩溃/异常栈默认丢进 stdio::null，出问题时无从排查。
 // 把它落到应用数据目录，便于用户在 Agent 失败时提供证据。
 fn local_agent_stderr_log() -> Option<std::fs::File> {
-    let base = std::env::var_os("APPDATA")?;
-    let dir = PathBuf::from(base)
-        .join("app.yingxu.desktop.next")
-        .join("logs");
+    let dir = app_support_dir()?.join("logs");
     std::fs::create_dir_all(&dir).ok()?;
     std::fs::OpenOptions::new()
         .create(true)
@@ -1257,6 +1249,45 @@ fn restart_app(app: tauri::AppHandle) -> Result<(), String> {
     app.restart();
 }
 
+/// 用系统默认浏览器打开外部链接（只允许调用方做好的域名校验后传入）。
+fn open_external_browser(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = Command::new("rundll32.exe");
+        command.arg("url.dll,FileProtocolHandler");
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = Command::new("xdg-open");
+
+    command
+        .arg(url)
+        .spawn()
+        .map_err(|_| "无法打开系统浏览器，请复制链接手动打开。".to_owned())?;
+    Ok(())
+}
+
+/// 打开百度 OAuth 授权页：只放行 openapi.baidu.com 的 authorize 地址。
+#[tauri::command]
+fn open_authorize_url(window: tauri::WebviewWindow, url: String) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("只有主窗口可以打开授权页。".into());
+    }
+    const PREFIX: &str = "https://openapi.baidu.com/oauth/2.0/authorize?";
+    if !url.starts_with(PREFIX) {
+        return Err("授权地址不在允许的官方范围内。".into());
+    }
+    if url
+        .chars()
+        .any(|character| character.is_whitespace() || matches!(character, '"' | '\'' | '<' | '>'))
+    {
+        return Err("授权地址格式无效。".into());
+    }
+    open_external_browser(&url)
+}
+
 #[tauri::command]
 fn open_release_page(window: tauri::WebviewWindow, url: String) -> Result<(), String> {
     if window.label() != "main" {
@@ -1277,22 +1308,7 @@ fn open_release_page(window: tauri::WebviewWindow, url: String) -> Result<(), St
         return Err("发布地址格式无效。".into());
     }
 
-    #[cfg(target_os = "macos")]
-    let mut command = Command::new("open");
-    #[cfg(target_os = "windows")]
-    let mut command = {
-        let mut command = Command::new("rundll32.exe");
-        command.arg("url.dll,FileProtocolHandler");
-        command
-    };
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let mut command = Command::new("xdg-open");
-
-    command
-        .arg(url)
-        .spawn()
-        .map_err(|_| "无法打开系统浏览器，请稍后重试。".to_owned())?;
-    Ok(())
+    open_external_browser(&url)
 }
 
 fn check_paths(state: &HostState, request: &Request) -> Result<(), CoreError> {
@@ -1913,12 +1929,7 @@ fn fail_startup(app: &tauri::AppHandle, error: &CoreError) -> ! {
 /// 崩溃日志目录（测试反馈 §9 P2）：与 Tauri 的 `app_data_dir` 同源，
 /// 固定 identifier `app.yingxu.desktop.next`，子目录 `logs/`。
 fn crash_logs_dir() -> Option<PathBuf> {
-    let base = if cfg!(target_os = "macos") {
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
-    } else {
-        std::env::var_os("APPDATA").map(PathBuf::from)
-    }?;
-    Some(base.join("app.yingxu.desktop.next").join("logs"))
+    Some(app_support_dir()?.join("logs"))
 }
 
 /// Unix 秒 → `YYYYMMDD-HHMMSS`（UTC，Howard Hinnant civil_from_days 算法，不引依赖）。
@@ -2221,6 +2232,7 @@ fn main() {
             restart_app,
             update_check,
             update_install,
+            open_authorize_url,
             open_release_page,
             select_directory,
             backend_request,

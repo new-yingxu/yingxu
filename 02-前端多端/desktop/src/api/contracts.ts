@@ -337,7 +337,7 @@ export interface ModelProviderConfig {
   configured: boolean;
   provider: "ollama" | "dashscope" | "deepseek";
   model: string;
-  secretStorage: "os_keychain";
+  secretStorage: string;
   cloudKeyStored?: boolean;
   localModel?: string;
   cloudProvider?: "dashscope" | "deepseek";
@@ -367,6 +367,7 @@ export interface NetdiskApi {
   providers(): Promise<NetdiskProvider[]>;
   tasks(): Promise<NetdiskTask[]>;
   beginAuth(provider: string): Promise<{ authorizeUrl: string; expiresInSeconds: number }>;
+  openAuthorize?(url: string): Promise<void>;
   authPoll(provider: string): Promise<{ state: string; error?: string | null }>;
   completeAuth(provider: string): Promise<void>;
   enqueue(provider: string, file: Pick<MediaFile, 'id' | 'name' | 'path'>): Promise<void>;

@@ -75,7 +75,7 @@ onUnmounted(() => { mounted = false })
       <div>
         <p class="eyebrow">本机运行 · 无需 API Key</p>
         <h3 id="ollama-settings-title">本机模型</h3>
-        <p>影序会读取本机 Ollama 已安装的模型。模型选择保存在系统凭据库；Agent 查询和文件操作仍在本机执行。</p>
+        <p>影序会读取本机 Ollama 已安装的模型。模型选择保存在本机凭据文件（仅当前用户可读）；Agent 查询和文件操作仍在本机执行。</p>
       </div>
       <button class="text-button" type="button" :disabled="busy" @click="refresh">{{ busy ? '正在检查…' : '刷新列表' }}</button>
     </header>

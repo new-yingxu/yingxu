@@ -1,4 +1,4 @@
-//! Native OAuth, per-account keyring, and verified-replica upload dispatch.
+//! Native OAuth, per-account local credential file, and verified-replica upload dispatch.
 //! Never return provider tokens, callback codes or app secrets to the WebView.
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -20,7 +20,6 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 const CALLBACK: &str = "http://127.0.0.1:8765/callback";
 // 纯本地运行：网盘凭据按本机固定 owner 存进系统凭据库，不再与任何账号绑定。
 const LOCAL_OWNER: &str = "local-desktop";
-const KEYRING: &str = "app.yingxu.desktop.baidu.v1";
 static PENDING: OnceLock<Mutex<Option<Pending>>> = OnceLock::new();
 static TOKEN_LOCK: Mutex<()> = Mutex::new(());
 
@@ -46,27 +45,26 @@ fn clock() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
-fn entry(owner: &str) -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEYRING, owner).map_err(|_| "系统凭据库不可用。".into())
+fn secret_key(owner: &str) -> String {
+    format!("netdisk/{owner}")
 }
 fn read(owner: &str) -> Result<Option<Credentials>, String> {
-    match entry(owner)?.get_password() {
-        Ok(raw) => {
+    match crate::secrets::get(&secret_key(owner)) {
+        Ok(Some(raw)) => {
             let raw = Zeroizing::new(raw);
             serde_json::from_str(&raw)
                 .map(Some)
                 .map_err(|_| "百度网盘凭据无效，请重新连接。".into())
         }
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(_) => Err("无法读取百度网盘系统凭据。".into()),
+        Ok(None) => Ok(None),
+        Err(_) => Err("无法读取百度网盘本机凭据。".into()),
     }
 }
 fn save(owner: &str, credentials: &Credentials) -> Result<(), String> {
     let raw =
         Zeroizing::new(serde_json::to_string(credentials).map_err(|_| "无法保存百度网盘凭据。")?);
-    entry(owner)?
-        .set_password(&raw)
-        .map_err(|_| "系统凭据库写入失败，请重新连接。".into())
+    crate::secrets::set(&secret_key(owner), &raw)
+        .map_err(|_| "本机凭据文件写入失败，请重新连接。".into())
 }
 fn token_pair(value: Value, folder: String) -> Result<Credentials, String> {
     let get = |name: &str| {
@@ -258,7 +256,7 @@ pub fn handle(
                 "authorized":credentials.as_ref().is_some_and(|c|!c.refresh_uncertain),
                 "expiresAt":credentials.as_ref().map(|c|c.expires_at),
                 "appFolder":credentials.as_ref().map(|c|c.app_folder.clone()).or(Some(netdisk_baidu::REMOTE_DIR.to_string())),
-                "tokenStorage":"system_keyring",
+                "tokenStorage":"local_file",
                 // 开放平台应用用途固定为「个人使用」（限 10 个用户授权）。
                 "appUsage":"individual",
                 "appUsageLabel":"个人使用",
@@ -336,7 +334,7 @@ pub fn handle(
             let credentials = token_pair(value, folder)?;
             save(owner, &credentials)?;
             Ok(
-                json!({"state":"authorized","authorized":true,"appFolder":credentials.app_folder,"tokenStorage":"system_keyring"}),
+                json!({"state":"authorized","authorized":true,"appFolder":credentials.app_folder,"tokenStorage":"local_file"}),
             )
         }
         "disconnect" => {
@@ -351,10 +349,8 @@ pub fn handle(
                 *pending = None;
             }
             let _lock = TOKEN_LOCK.lock().map_err(|_| "凭据状态不可用。")?;
-            match entry(owner)?.delete_credential() {
-                Ok(()) | Err(keyring::Error::NoEntry) => {}
-                Err(_) => return Err("系统凭据删除失败。".into()),
-            }
+            crate::secrets::remove(&secret_key(owner))
+                .map_err(|_| "本机凭据删除失败。".to_string())?;
             Ok(json!({"authorized":false,"remoteFilesDeleted":false,"providerGrantRevoked":false}))
         }
         "replicas" => Ok(json!(
