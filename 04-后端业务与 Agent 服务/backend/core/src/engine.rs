@@ -56,11 +56,7 @@ impl Engine {
                 "转移必须校验 SHA-256",
             ));
         }
-        request.source = if request.transfer {
-            fsops::local_directory(&request.source)?
-        } else {
-            fsops::backup_source(&request.source)?
-        };
+        request.source = fsops::backup_source(&request.source)?;
         let source_root = if request.source.is_dir() {
             request.source.as_path()
         } else {
@@ -206,7 +202,7 @@ impl Engine {
         }
         let source_root = if p.request.source.is_dir() {
             p.request.source.clone()
-        } else if !p.request.transfer && fsops::backup_source(&p.request.source)?.is_file() {
+        } else if fsops::backup_source(&p.request.source)?.is_file() {
             p.request.source.parent().unwrap().to_path_buf()
         } else {
             return Err(CoreError::new("SOURCE_CHANGED", "来源已变化"));

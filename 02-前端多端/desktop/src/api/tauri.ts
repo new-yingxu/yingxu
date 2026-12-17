@@ -283,8 +283,8 @@ export function createTauriApi(options: Options = {}): AppApi {
     rows.forEach((p) => presetCache.set(p.id, p));
     return rows.map(mapPreset);
   }
-  async function launch(payload: BackupPayload, transfer = false) {
-    const fingerprint = JSON.stringify({ payload, transfer });
+  async function launch(payload: BackupPayload, transfer = false, transferSelected?: string[]) {
+    const fingerprint = JSON.stringify({ payload, transfer, transferSelected });
     let pending = pendingStarts.get(fingerprint);
     if (!pending) {
       if (!payload.destinations.length)
@@ -313,14 +313,12 @@ export function createTauriApi(options: Options = {}): AppApi {
         {
           source: payload.sourceId,
           destinations: payload.destinations,
-          name:
-            payload.nameValues?.event ||
-            (transfer ? "转移老内容" : "复制新内容"),
+          name: payload.nameValues?.event || "复制内容",
           verify: transfer || payload.verify,
           selected: transfer
-            ? Array.from(transferSelections.entries())
+            ? (transferSelected ?? Array.from(transferSelections.entries())
                 .filter(([id]) => payload.nameValues?.[id] === "selected")
-                .map(([, v]) => v.relative)
+                .map(([, v]) => v.relative))
             : [],
           subdirectory,
         },
@@ -506,6 +504,7 @@ export function createTauriApi(options: Options = {}): AppApi {
           true,
         );
       },
+      startFromSource: (payload) => launch({ ...payload, verify: true }, true, []),
     },
     library: {
       searchPage: searchMediaPage,
@@ -651,8 +650,9 @@ export function createTauriApi(options: Options = {}): AppApi {
       async completeAuth(provider) { await approved(provider); await rpc("netdisk.completeAuth", {provider, code: ""}); },
       async enqueue(provider, file) {
         const p = await approved(provider, true);
-        await consent({title:"加入网盘上传队列",description:"后端会验证本地副本SHA-256。排队不上传，上传还需另行确认。",rows:[{label:"网盘",value:p.display},{label:"文件",value:file.name},{label:"本地路径",value:file.path}]});
-        await rpc("netdisk.enqueue",{provider,mediaId:file.id});
+        await consent({title:"确认上传到个人网盘",description:"确认后先校验本地副本 SHA-256，再直接上传到你的个人百度网盘；以远端校验成功为完成依据。",rows:[{label:"网盘",value:p.display},{label:"文件",value:file.name},{label:"本地路径",value:file.path}]});
+        const queued = await rpc<{taskId:string}>("netdisk.enqueue",{provider,mediaId:file.id});
+        await rpc("netdisk.run",{taskId:queued.taskId});
       },
       async run(taskId) {
         const task=await uploadTask(taskId), p=await approved(task.provider,true);

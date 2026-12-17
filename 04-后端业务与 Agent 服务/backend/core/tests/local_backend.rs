@@ -440,6 +440,35 @@ fn transfer_needs_fresh_second_confirmation_and_can_be_undone() {
     assert_eq!(fs::read(f.source.join("a.jpg")).unwrap(), b"a");
 }
 #[test]
+fn transfer_accepts_single_file_source_and_removes_only_it() {
+    let f = Fixture::new(1);
+    f.file("chosen.jpg", b"chosen");
+    f.file("neighbor.jpg", b"neighbor");
+    let mut request = f.request();
+    request.source = f.source.join("chosen.jpg");
+    request.transfer = true;
+    let plan = f.engine.preview(request).unwrap();
+    assert_eq!(plan.files.len(), 1);
+    assert_eq!(plan.files[0].relative, PathBuf::from("chosen.jpg"));
+    let job = f
+        .engine
+        .start(&plan.id, true, "single-file-transfer")
+        .unwrap();
+    f.run();
+    assert_eq!(
+        fs::read(f.targets[0].join("chosen.jpg")).unwrap(),
+        b"chosen"
+    );
+    assert!(f.source.join("chosen.jpg").exists());
+    let removal = f.engine.prepare_source_removal(&job.id).unwrap();
+    assert_eq!(removal.files, vec![PathBuf::from("chosen.jpg")]);
+    f.engine
+        .confirm_source_removal(&removal.token, "将来源移入可恢复目录")
+        .unwrap();
+    assert!(!f.source.join("chosen.jpg").exists());
+    assert!(f.source.join("neighbor.jpg").exists());
+}
+#[test]
 fn transfer_preserves_changed_source_or_damaged_target() {
     for damage_source in [true, false] {
         let f = Fixture::new(1);

@@ -470,7 +470,17 @@ fn local_agent_executable(app: &tauri::AppHandle) -> Result<PathBuf, CoreError> 
         "yingxu-local-agent"
     };
     let relative = format!("agent-sidecar/yingxu-local-agent/{executable_name}");
-    let resource = app.path().resolve(relative, BaseDirectory::Resource).ok();
+    // `tauri dev` 的资源拷贝会把仓库内 Windows sidecar 与 macOS sidecar 混写进同一目录，
+    // 导致 _internal 与可执行文件平台不匹配；开发态优先直连仓库中已验证的原生资源目录。
+    if cfg!(debug_assertions) {
+        let repo_sidecar = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../12-本地运行/依赖/原生桌面资源/agent-sidecar/yingxu-local-agent")
+            .join(executable_name);
+        if repo_sidecar.is_file() {
+            return Ok(repo_sidecar);
+        }
+    }
+    let resource = app.path().resolve(&relative, BaseDirectory::Resource).ok();
     let development = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("agent-sidecar/yingxu-local-agent")
         .join(executable_name);
@@ -1458,7 +1468,11 @@ fn check_paths(state: &HostState, request: &Request) -> Result<(), CoreError> {
     .contains(&request.method.as_str())
     {
         if let Some(path) = p["source"].as_str() {
-            check(path, true, request.method.starts_with("backup."))?;
+            check(
+                path,
+                true,
+                request.method.starts_with("backup.") || request.method == "transfer.preview",
+            )?;
         }
         if let Some(targets) = p["destinations"].as_array() {
             for target in targets {
@@ -1490,7 +1504,7 @@ fn check_paths(state: &HostState, request: &Request) -> Result<(), CoreError> {
                 .to_str()
                 .ok_or_else(|| CoreError::new("INVALID_PATH_ENCODING", "目录不是 UTF-8"))?,
             true,
-            !plan.request.transfer,
+            true,
         )?;
         for target in plan.request.destinations {
             check(

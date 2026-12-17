@@ -107,7 +107,7 @@ onUnmounted(() => { if (expiryTicker) clearInterval(expiryTicker) })
 <template>
   <section class="local-file-actions" aria-label="本机 Agent 文件操作">
     <header>
-      <div><h3>本机文件操作<span v-if="demo">（演示）</span></h3><p v-if="demo">当前使用合成素材演示操作预览与回执，不会修改任何本地文件。</p></div>
+      <div><h3>本机文件操作<span v-if="demo">（演示）</span></h3><p v-if="demo">当前使用合成素材演示操作预览与回执，不会修改任何本地文件。</p><p v-else>管理 Agent 检索到素材后的重命名、移动与隔离副本；写操作仍需逐次确认。</p></div>
       <button class="secondary-button compact" :disabled="busy" @click="refreshQuarantine">刷新隔离列表</button>
     </header>
 
@@ -177,8 +177,8 @@ onUnmounted(() => { if (expiryTicker) clearInterval(expiryTicker) })
 </template>
 
 <style scoped>
-.local-file-actions{display:grid;gap:12px;width:100%;min-width:0;max-width:100%;box-sizing:border-box;overflow:hidden;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
-.local-file-actions header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-width:0}.local-file-actions header>div{min-width:0;flex:1}.local-file-actions header>.secondary-button{flex:none;max-width:100%}.local-file-actions h3,.local-file-actions h4{margin:0 0 6px}.local-file-actions header p,.empty-note{margin:0;color:var(--muted);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+.local-file-actions{display:grid;gap:12px;width:100%;min-width:0;max-width:100%;box-sizing:border-box;overflow:hidden;padding:20px 22px;border:1px solid var(--line);border-radius:15px;background:var(--card)}
+.local-file-actions header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-width:0}.local-file-actions header>div{min-width:0;flex:1}.local-file-actions header>.secondary-button{flex:none;max-width:100%}.local-file-actions h3,.local-file-actions h4{margin:0 0 4px}.local-file-actions h3{font-size:15px}.local-file-actions header p,.empty-note{margin:0;color:var(--muted);font-size:11px;line-height:1.55;overflow-wrap:anywhere}
 .local-action-files,.quarantine-list{display:grid;gap:8px}.quarantine-list{border-top:1px solid var(--line);padding-top:12px}.local-action-file{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;min-width:0}.local-action-file>div:first-child{display:grid;gap:4px;min-width:0}.local-action-file b,.local-action-file small{overflow-wrap:anywhere}.local-action-file small{color:var(--muted);font-size:11px}.restore-boundary{margin:4px 0 0;color:var(--muted);font-size:11px;line-height:1.55;overflow-wrap:anywhere}.local-action-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}.local-action-controls input{width:min(220px,100%);min-width:100px}.action-preview,.action-receipt{padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--surface,#f8f8f5)}.action-preview h4,.action-receipt h4{margin:0 0 10px}.action-preview dl{display:grid;grid-template-columns:100px minmax(0,1fr);gap:8px 12px;margin:0}.action-preview dt{font-weight:700}.action-preview dd{margin:0;overflow-wrap:anywhere}.action-preview p,.action-receipt p{margin:10px 0 0;line-height:1.55;overflow-wrap:anywhere}.action-buttons{display:flex;justify-content:flex-end;gap:10px;margin-top:14px}.error-text{color:var(--red,#a53b32)}.notice-text{color:var(--green,#2b7b4f)}
 @media(max-width:700px){.local-file-actions header,.local-action-file{align-items:stretch;flex-direction:column}.local-action-controls{justify-content:flex-start}.action-preview dl{grid-template-columns:1fr;gap:4px}.action-preview dd{margin:0 0 8px}.action-buttons{flex-wrap:wrap}}
 </style>

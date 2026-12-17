@@ -74,6 +74,7 @@ onUnmounted(() => { mounted = false })
     <header class="ollama-heading">
       <div>
         <h3 id="ollama-settings-title">本机模型</h3>
+        <small>在本机运行 Ollama 模型，不把查询发送到云端。</small>
       </div>
       <button class="text-button" type="button" :disabled="busy" @click="refresh">{{ busy ? '正在检查…' : '刷新列表' }}</button>
     </header>
@@ -101,7 +102,20 @@ onUnmounted(() => { mounted = false })
 </template>
 
 <style scoped>
-.ollama-settings{box-sizing:border-box;width:100%;min-width:0;padding:18px 20px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
-.ollama-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}.ollama-heading h3{margin:0 0 5px;font-size:17px}.ollama-status{margin:14px 0;color:var(--green);font-size:13px;font-weight:650}.model-picker{display:grid;gap:7px;padding:14px 0;border-top:1px solid var(--line)}.model-picker>label{font-size:12px;font-weight:650}.model-picker-row{display:flex;gap:10px;align-items:center}.model-picker select{height:40px;flex:1;min-width:0;padding:0 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface,#f8f7f3);color:var(--text);font:inherit}.model-picker>p,.ollama-empty p{margin:0;color:var(--muted);font-size:12px;line-height:1.5;overflow-wrap:anywhere}.ollama-empty{display:grid;justify-items:start;gap:9px;padding:14px 0;border-top:1px solid var(--line)}.ollama-empty>b{font-size:13px}.ollama-message{font-size:12px;line-height:1.5}.error-note{color:var(--red)}.success-note{color:var(--green)}
-@media(max-width:620px){.ollama-settings{padding:15px}.ollama-heading{flex-direction:column}.model-picker-row{align-items:stretch;flex-direction:column}.model-picker-row button{align-self:flex-start}}
+.ollama-settings{box-sizing:border-box;width:100%;min-width:0;padding:20px 22px;border:1px solid var(--line);border-radius:15px;background:var(--card)}
+.ollama-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+.ollama-heading h3{margin:0 0 4px;font-size:15px}
+.ollama-heading small{display:block;color:var(--muted);font-size:11px;line-height:1.55}
+.ollama-status{display:inline-flex;align-items:center;max-width:100%;margin:14px 0 16px;padding:6px 11px;border-radius:99px;background:#edf3ed;color:var(--green);font-size:12px;font-weight:650;line-height:1.45}
+.model-picker{display:grid;gap:8px;padding:14px 0 0;border-top:1px solid var(--line)}
+.model-picker>label{font-size:11px;font-weight:650;color:var(--muted)}
+.model-picker-row{display:flex;gap:10px;align-items:center}
+.model-picker select{box-sizing:border-box;height:40px;flex:1;min-width:0;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface,#f8f7f3);color:var(--text);font:inherit;font-size:12px}
+.model-picker>p,.ollama-empty p{margin:0;color:var(--muted);font-size:11px;line-height:1.55;overflow-wrap:anywhere}
+.ollama-empty{display:grid;justify-items:start;gap:9px;padding:14px 0 0;border-top:1px solid var(--line)}
+.ollama-empty>b{font-size:12px}
+.ollama-message{margin:12px 0 0;padding:9px 11px;border-radius:10px;font-size:12px;line-height:1.55}
+.error-note{background:#fdf0ee;color:var(--red)}
+.success-note{background:#edf3ed;color:var(--green)}
+@media(max-width:620px){.ollama-settings{padding:16px}.ollama-heading{flex-direction:column}.model-picker-row{align-items:stretch;flex-direction:column}.model-picker-row button{align-self:flex-start}}
 </style>

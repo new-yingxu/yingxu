@@ -185,7 +185,6 @@ let thumbnailEpoch = 0;
 type Page =
   | "home"
   | "backup"
-  | "transfer"
   | "library"
   | "history"
   | "task"
@@ -196,6 +195,7 @@ type Page =
   | "settings";
 const page = ref<Page>("home");
 const notice = ref("");
+const toastEl = ref<HTMLElement | null>(null);
 const showModal = ref("");
 const globalSearchOpen = ref(false);
 const globalSearchQuery = ref("");
@@ -241,12 +241,7 @@ const detectedCards = computed(() =>
 );
 const backupScan = ref<ScanReport|null>(null);
 const indexScan = ref<IndexResult|null>(null);
-const transferScan = ref<IndexResult|null>(null);
-const transferBusy = ref(false);
-const transferFiles = ref<MediaFile[]>([]);
-const selectedTransfer = ref<string[]>([]);
-const transferConfirmSource = ref(false);
-const transferTarget = ref(isMock ? "本机硬盘 / 老内容归档" : "");
+const removeSourceAfterCopy = ref(false);
 type NamingField = "date" | "device" | "kind" | "location" | "event";
 type NamingHints = Partial<Record<NamingField, string | null>> & { clues: string[] };
 type NamingModel = { configured: boolean; provider: "ollama" | "deepseek" | "dashscope"; model: string };
@@ -254,6 +249,11 @@ const namingEnabled = ref(false);
 const namingBusy = ref(false);
 const namingModelChecking = ref(false);
 const namingModel = ref<NamingModel | null>(null);
+const namingModelLabel = computed(() =>
+  namingModel.value
+    ? `${namingModel.value.provider === "deepseek" ? "DeepSeek" : namingModel.value.provider === "dashscope" ? "通义千问" : "本机"} · ${namingModel.value.model}`
+    : "仅本地规则",
+);
 let namingRun = 0;
 const backupStep = ref(1);
 watch(() => [page.value, backupStep.value, sources.value[0]?.path] as const, async ([view, step, source], previous) => {
@@ -312,14 +312,33 @@ async function setNamingRecognition(enabled: boolean) {
     }
   };
   try {
+    // 打开开关时重新检测：可能刚在设置里配置了模型，或侧车刚刚可用。
+    await refreshNamingModel();
+    if (run !== namingRun) return;
     const hints = await invoke<NamingHints>("backup_naming_hints", { source });
     if (run !== namingRun) return;
-    for (const field of ["date", "device", "kind", "location", "event"] as const) fill(field, hints[field]);
+    for (const field of ["date", "device", "kind", "location", "event"] as const) {
+      fill(field, hints[field]);
+    }
     const fields = (["location", "event"] as const).filter(canFillNamingField);
     const model = namingModel.value;
     // 无语义线索时不发送模型请求，让用户继续手填。
     const clues = hints.clues.filter((value) => !/^(?:img|dsc|dji|vid|mov|pict|dcim|pxl|gopr)?[ _-]*\d[\d _-]*$/i.test(value));
-    if (model && fields.length && clues.length) {
+    if (!model) {
+      say(
+        hintCount
+          ? "已填入本地识别结果；未检测到已配置的 AI 模型。"
+          : "未检测到已配置的 AI 模型，仅使用本地规则。",
+      );
+    } else if (!fields.length) {
+      say("已按本地规则填满可填字段。");
+    } else if (!clues.length) {
+      say(
+        hintCount
+          ? "已填入本地识别结果；没有可发送给 AI 的线索。"
+          : "没有可发送给 AI 的命名线索。",
+      );
+    } else {
       if (model.provider !== "ollama") {
         const accepted = await requestConfirmation({
           title: "发送命名线索",
@@ -338,12 +357,24 @@ async function setNamingRecognition(enabled: boolean) {
       });
       if (run !== namingRun) return;
       for (const field of fields) fill(field, suggestions[field]);
+      const filledAi = fields.some((field) => Boolean(suggestions[field]));
+      say(
+        filledAi
+          ? hintCount > 0
+            ? "AI 命名识别完成，已补充本地规则未填的字段。"
+            : "AI 命名识别完成。"
+          : "AI 已完成分析，但没有找到明确的地点或事件线索，可手动填写。",
+      );
     }
-    say(hintCount ? "已填入识别结果。" : "没有可填的线索。");
-  } catch {
+  } catch (error) {
     if (run === namingRun) {
       namingEnabled.value = false;
-      say("识别未完成，可手动填写。");
+      const detail = errorText(error).replace(/^\[[A-Z0-9_]+\]\s*/, "").trim().slice(0, 80);
+      say(
+        namingModel.value
+          ? `AI 命名失败${detail ? `：${detail}` : ""}。已关闭自动识别，可手动填写。`
+          : "识别未完成，可手动填写。",
+      );
     }
   } finally {
     if (run === namingRun) namingBusy.value = false;
@@ -376,7 +407,6 @@ const agentModelConfig = ref<ModelProviderConfig | null>(null);
 const agentLocalModels = ref<string[]>([]);
 const agentSelectedModel = ref("");
 const agentModelBusy = ref(false);
-const agentSettingsOpen = ref(false);
 const agentActionBusy = ref(false);
 const agentConversationKey = ref(0);
 const savedAgentConversations = loadAgentConversations();
@@ -462,8 +492,7 @@ const navGroups = [
     title: "工作区",
     items: [
       { id: "home" as Page, label: "工作台", icon: LayoutDashboard },
-      { id: "backup" as Page, label: "复制新内容", icon: ArrowDownToLine },
-      { id: "transfer" as Page, label: "转移老内容", icon: Folder },
+      { id: "backup" as Page, label: "复制内容", icon: ArrowDownToLine },
       { id: "library" as Page, label: "影像资料库", icon: Image },
       { id: "history" as Page, label: "归档记录", icon: Archive },
     ],
@@ -480,8 +509,7 @@ const navGroups = [
 ];
 const pageLabels: Record<Page, string> = {
   home: "工作台",
-  backup: "复制新内容",
-  transfer: "转移老内容",
+  backup: "复制内容",
   library: "影像资料库",
   history: "归档记录",
   task: "任务详情",
@@ -659,8 +687,29 @@ function modalKeys(event: KeyboardEvent) {
     fields[0].focus();
   }
 }
+function positionToast() {
+  const el = toastEl.value;
+  if (!el) return;
+  const content = document.querySelector<HTMLElement>(".page-content");
+  const contentRect = content?.getBoundingClientRect();
+  if (contentRect && contentRect.width > 0) {
+    el.style.setProperty("--toast-left", `${Math.round(contentRect.left + contentRect.width / 2)}px`);
+  } else {
+    el.style.removeProperty("--toast-left");
+  }
+  const bar = document.querySelector<HTMLElement>(".topbar");
+  const barBottom = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+  const stepper = document.querySelector<HTMLElement>(".page-content .stepper");
+  const stepperTop = stepper?.getBoundingClientRect().top ?? Number.NaN;
+  const lower = Number.isFinite(stepperTop) && stepperTop > barBottom + 8
+    ? stepperTop
+    : barBottom + 96;
+  const center = (barBottom + lower) / 2;
+  el.style.setProperty("--toast-top", `${Math.round(center)}px`);
+}
 function say(text: string) {
   notice.value = text;
+  void nextTick(positionToast);
   window.setTimeout(() => {
     if (notice.value === text) notice.value = "";
   }, 6500);
@@ -1033,14 +1082,6 @@ async function chooseBackupDestination() {
       showError(error);
     }
 }
-async function chooseTransferDestination() {
-  if (api.local)
-    try {
-      transferTarget.value = await api.local.chooseDirectory("destination");
-    } catch (error) {
-      showError(error);
-    }
-}
 async function startBackup() {
   await runAction(async () => {
     const source = sources.value[0]?.path;
@@ -1055,15 +1096,24 @@ async function startBackup() {
       verify: settings.verify,
       nameValues: { ...namingValues },
     };
-    const task = api.local
-      ? await api.local.startBackup(payload)
-      : await api.backup.start(payload);
+    const transfer = removeSourceAfterCopy.value && !!api.transfer.startFromSource;
+    const task = transfer
+      ? await api.transfer.startFromSource!({ ...payload, verify: true })
+      : api.local
+        ? await api.local.startBackup(payload)
+        : await api.backup.start(payload);
     backupTask.value = task;
     tasks.value = [task, ...tasks.value.filter((t) => t.id !== task.id)];
     page.value = "task";
     selectedTaskId.value = task.id;
     taskDetail.value = task;
-    say(isMock ? "演示任务已启动。" : "本地任务已排队，等待实际执行。");
+    say(
+      isMock
+        ? "演示任务已启动。"
+        : transfer
+          ? "转移任务已排队；目标副本校验通过后，还需在任务详情再次确认移除来源。"
+          : "本地任务已排队，等待实际执行。",
+    );
   });
 }
 async function controlTask(action: "pause" | "resume" | "cancel" | "retry") {
@@ -1158,43 +1208,20 @@ async function loadPreviousPage() {
   if (!canLoadPreviousPage(libraryPage.value)) return;
   await loadLibraryPage(previousLibraryOffset(libraryPage.value), false);
 }
-async function inspectTransfer() {
-  transferBusy.value = true;
+const baiduUploadingId = ref("");
+async function queueBaidu(file: MediaFile) {
+  if (!api.netdisk || !canUseBaidu.value || baiduUploadingId.value) return;
+  baiduUploadingId.value = file.id;
+  say(`正在上传“${file.name}”到百度网盘…`);
   try {
-    transferFiles.value = await api.transfer.inspect("", transferTarget.value);
-    transferScan.value = api.local?.lastIndexReport() || null;
-    selectedTransfer.value = transferFiles.value
-      .filter((f) => f.kind !== "other")
-      .map((f) => f.id);
-    say("只读索引完成；尚未开始写入。");
+    await api.netdisk.enqueue("baidu", file);
+    await refreshDashboardBaidu(true);
+    say(`“${file.name}”已上传到百度网盘并完成远端校验。`);
   } catch (error) {
     showError(error);
   } finally {
-    transferBusy.value = false;
+    baiduUploadingId.value = "";
   }
-}
-async function beginTransfer() {
-  await runAction(async () => {
-    const task = await api.transfer.start(
-      selectedTransfer.value,
-      transferTarget.value,
-      transferConfirmSource.value,
-    );
-    taskDetail.value = task;
-    selectedTaskId.value = task.id;
-    tasks.value = [task, ...tasks.value];
-    page.value = "task";
-    say(
-      isMock ? "转移演示已启动。" : "副本已排队；来源暂存需要完成后再次确认。",
-    );
-  });
-}
-async function queueBaidu(file: MediaFile) {
-  if (!api.netdisk || !canUseBaidu.value) return;
-  await runAction(async () => {
-    await api.netdisk!.enqueue("baidu", file);
-    say("已加入百度网盘上传队列，尚未上传；请在偏好设置核对并确认上传。");
-  });
 }
 async function indexLibrary() {
   if (api.local)
@@ -1244,6 +1271,8 @@ async function stageSource() {
 async function askAgent() {
   const text = agentInput.value.trim();
   if (!text) return;
+  // 上一轮仍在等待模型或确认时不要吞掉这次发送：既不追加无回复的气泡，也保留输入内容。
+  if (agentThinking.value || modelConsentRef.value?.isBusy()) return;
   if (activeAgentConversation.value?.unresolved) {
     say("这段对话有未确认的旧轮次，只能查看记录。请新建独立对话继续。");
     return;
@@ -1251,7 +1280,7 @@ async function askAgent() {
   if (!activeAgentConversationId.value) createAgentConversation();
   if (api.model) {
     if (!agentCanSend.value) {
-      say("请选择已安装的本机模型，或在 Agent 设置中配置并启用云端模型。");
+      say("请选择已安装的本机模型，或在偏好设置 → Agent 与模型中配置并启用云端模型。");
       return;
     }
     if (!modelConsentRef.value) {
@@ -1330,7 +1359,7 @@ async function selectAgentModel() {
     agentSelectedModel.value = agentModelValue.value;
   } catch (error) {
     agentSelectedModel.value = agentModelValue.value;
-    say(error instanceof Error ? error.message : "切换模型失败，请在 Agent 设置中检查模型配置。");
+    say(error instanceof Error ? error.message : "切换模型失败，请在偏好设置 → Agent 与模型中检查模型配置。");
   } finally {
     agentModelBusy.value = false;
   }
@@ -1354,6 +1383,9 @@ watch(agentMessages, (value) => {
   agentConversations.value.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }, { deep: true });
 
+function agentTextSegments(text: string) {
+  return text.split(/\*\*([^*]+)\*\*/g);
+}
 function appendModelReply(value: { query: string; reply: AgentReply }) {
   agentMessages.value.push({
     role: "assistant",
@@ -1670,6 +1702,12 @@ function openBaiduSettings() {
     document.getElementById("cloud")?.scrollIntoView({ behavior: "smooth", block: "start" });
   });
 }
+function openAgentModelSettings() {
+  setPage("settings");
+  void nextTick(() => {
+    document.getElementById("agent-model")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+}
 function toggleGlobalSearch() {
   globalSearchOpen.value = !globalSearchOpen.value;
   globalSearchQuery.value = "";
@@ -1863,7 +1901,7 @@ function baiduTaskStateLabel(state: string) {
       </header>
       <div :class="['page-scroll', { 'agent-page-scroll': page === 'agent' }]">
         <div :class="['page-content', { 'agent-page-content': page === 'agent' }]">
-          <div v-if="notice" class="toast inline-toast">{{ notice }}</div>
+          <div v-if="notice" ref="toastEl" class="toast inline-toast">{{ notice }}</div>
           <template v-if="page === 'home' && !isMock"
             ><PageHeading
               title="工作台"
@@ -2058,9 +2096,9 @@ function baiduTaskStateLabel(state: string) {
                   </div>
                   <WandSparkles :size="17" />
                 </div>
-                <button class="quick-action" @click="setPage('transfer')">
-                  <Folder :size="17" /><span
-                    ><b>转移老内容</b></span
+                <button class="quick-action" @click="setPage('backup')">
+                  <ArrowDownToLine :size="17" /><span
+                    ><b>复制内容</b></span
                   ><ArrowRight :size="14" /></button
                 ><button class="quick-action" @click="setPage('health')">
                   <ShieldCheck :size="17" /><span
@@ -2088,12 +2126,12 @@ function baiduTaskStateLabel(state: string) {
           </template>
 
           <template v-else-if="page === 'backup'">
-            <PageHeading title="复制新内容" />
+            <PageHeading title="复制内容" />
             <div class="stepper">
               <button
                 v-for="(label, index) in [
                   '来源扫描',
-                  '备份目的地',
+                  '复制目的地',
                   '命名预览',
                   '确认摘要',
                 ]"
@@ -2203,7 +2241,7 @@ function baiduTaskStateLabel(state: string) {
               >
               <template v-else-if="backupStep === 2"
                 ><div class="panel-heading">
-                  <h3>选择备份目的地</h3>
+                  <h3>选择复制目的地</h3>
                 </div>
                 <template v-if="!isMock">
                   <button
@@ -2305,7 +2343,7 @@ function baiduTaskStateLabel(state: string) {
                     />
                     <span>
                       <strong>自动识别</strong>
-                      <small>{{ namingBusy ? "识别中…" : namingModelChecking ? "检测模型…" : namingModel?.model || "仅本地规则" }}</small>
+                      <small>{{ namingBusy ? "识别中…" : namingModelChecking ? "检测模型…" : namingModelLabel }}</small>
                     </span>
                   </label>
                 </div>
@@ -2346,12 +2384,14 @@ function baiduTaskStateLabel(state: string) {
               <template v-else
                 ><div class="panel-heading">
                   <div>
-                    <h3>确认备份任务</h3>
+                    <h3>确认复制任务</h3>
                     <p>
                       {{
                         isMock
                           ? "确认后启动演示任务。"
-                          : "预检后确认复制。"
+                          : removeSourceAfterCopy
+                            ? "预检并确认转移；校验通过后仍需再次确认移除来源。"
+                            : "预检后确认复制。"
                       }}
                     </p>
                   </div>
@@ -2363,7 +2403,7 @@ function baiduTaskStateLabel(state: string) {
                     <dd>{{ sources[0]?.path || "SD_CARD/DCIM（示例）" }}</dd>
                   </div>
                   <div>
-                    <dt>备份目标</dt>
+                    <dt>复制目标</dt>
                     <dd>
                       {{
                         isMock
@@ -2394,10 +2434,29 @@ function baiduTaskStateLabel(state: string) {
                     <dd>
                       {{ sources[0]?.files || 0 }} 个 ·
                       {{ sources[0]?.size || "—" }} ·
-                      {{ settings.verify ? "SHA-256" : "按设置跳过校验" }}
+                      {{ settings.verify || removeSourceAfterCopy ? "SHA-256" : "按设置跳过校验" }}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>方式</dt>
+                    <dd>
+                      {{
+                        removeSourceAfterCopy
+                          ? "转移：校验后移除来源"
+                          : "复制：保留来源"
+                      }}
                     </dd>
                   </div>
                 </dl>
+                <div class="copy-mode-row">
+                  <label class="check-row danger-check">
+                    <input v-model="removeSourceAfterCopy" type="checkbox" />
+                    复制后在目标副本校验成功时移除来源（转移）
+                  </label>
+                  <small class="copy-mode-hint">
+                    仅在目标副本 SHA-256 校验成功且来源未变化后移除来源；任务完成后还需在任务详情中再次确认。
+                  </small>
+                </div>
               </template>
               <div v-if="backupStep > 1 || sources.length" class="panel-actions">
                 <button
@@ -2422,96 +2481,12 @@ function baiduTaskStateLabel(state: string) {
                   :disabled="!backupTargets.length || operationBusy"
                 >
                   <Play :size="15" />{{
-                    isMock ? "确认并开始（演示）" : "预检并查看确认摘要"
+                    isMock
+                      ? "确认并开始（演示）"
+                      : removeSourceAfterCopy
+                        ? "预检并确认转移"
+                        : "预检并查看确认摘要"
                   }}
-                </button>
-              </div>
-            </section>
-          </template>
-
-          <template v-else-if="page === 'transfer'">
-            <PageHeading
-              title="转移老内容"
-
-            />
-            <section class="panel flow-panel">
-              <div class="two-column-fields transfer-path-fields">
-                <label
-                  ><span>来源目录</span
-                  ><input
-                    :value="
-                      isMock
-                        ? '/Volumes/旧硬盘/待整理'
-                        : transferFiles[0]?.path || '扫描时选择真实来源'
-                    "
-                    readonly /></label
-                ><label
-                  ><span>目标目录</span
-                  ><input v-model="transferTarget" :readonly="!isMock" /></label
-                ><button
-                  v-if="!isMock"
-                  class="secondary-button transfer-destination-button"
-                  @click="chooseTransferDestination"
-                >
-                  选择目标目录
-                </button>
-              </div>
-              <div class="panel-heading">
-                <div>
-                  <h3>转移候选</h3>
-                </div>
-                <button
-                  class="secondary-button"
-                  @click="inspectTransfer"
-                  :disabled="transferBusy"
-                >
-                  {{
-                    transferBusy
-                      ? "只读扫描中…"
-                      : isMock
-                        ? "扫描并分析（演示）"
-                        : "选择来源并只读索引"
-                  }}
-                </button>
-              </div>
-              <div v-if="transferFiles.length" class="file-table">
-                <div class="table-head">
-                  <span>选择</span><span>文件</span><span>类型 / 大小</span
-                  ><span>质量与重复提示</span><span>来源处理</span>
-                </div>
-                <label
-                  v-for="file in transferFiles"
-                  :key="file.id"
-                  class="table-row"
-                  ><input
-                    v-model="selectedTransfer"
-                    type="checkbox"
-                    :value="file.id"
-                  /><span
-                    ><b>{{ file.name }}</b
-                    ><small>{{ file.path }}</small></span
-                  ><span>{{ file.kind }} · {{ file.size }}</span
-                  ><span>{{ file.quality }}</span
-                  ><span>校验后待确认</span></label
-                >
-              </div>
-              <div v-else class="empty-state compact-empty">
-                <Folder :size="25" /><b>先扫描来源</b>
-              </div>
-              <label class="check-row danger-check"
-                ><input
-                  v-model="transferConfirmSource"
-                  type="checkbox"
-                />我确认：仅在目标副本 SHA-256
-                校验成功且来源未变化后，移除已转移来源文件</label
-              >
-              <div class="panel-actions">
-                <button
-                  class="primary-button"
-                  @click="beginTransfer"
-                  :disabled="!selectedTransfer.length"
-                >
-                  <ArrowRight :size="15" />预览并启动转移（演示）
                 </button>
               </div>
             </section>
@@ -2601,7 +2576,18 @@ function baiduTaskStateLabel(state: string) {
                         {{
                           file.kind === "video" ? "分析视频" : "分析 / 预览"
                         }}</button
-                      ><button v-if="canUseBaidu" class="text-button" @click="queueBaidu(file)">加入百度上传队列</button><button
+                      ><button
+                        v-if="canUseBaidu"
+                        class="text-button"
+                        :disabled="!!baiduUploadingId"
+                        @click="queueBaidu(file)"
+                      >
+                        {{
+                          baiduUploadingId === file.id
+                            ? "上传中…"
+                            : "上传到百度网盘"
+                        }}</button
+                      ><button
                         v-if="isMock"
                         class="text-button"
                         @click="restoreFile(file)"
@@ -2904,7 +2890,7 @@ function baiduTaskStateLabel(state: string) {
             <PageHeading
               title="Agent 助手"
 
-            ><button class="secondary-button agent-settings-trigger" type="button" aria-label="Agent 设置" title="Agent 设置" @click="agentSettingsOpen = true"><Settings2 :size="15" />设置</button></PageHeading>
+            ><button class="secondary-button agent-settings-trigger" type="button" aria-label="Agent 设置" title="在偏好设置中管理 Agent 与模型" @click="openAgentModelSettings"><Settings2 :size="15" />设置</button></PageHeading>
             <section class="agent-layout">
               <aside class="panel agent-aside">
                 <button
@@ -2939,7 +2925,7 @@ function baiduTaskStateLabel(state: string) {
                   >
                     <span v-if="message.role !== 'user'" class="agent-mini">✦</span>
                     <div class="message-content">
-                      <p>{{ message.text }}</p>
+                      <p><template v-for="(part, segmentIndex) in agentTextSegments(message.text)" :key="segmentIndex"><strong v-if="segmentIndex % 2">{{ part }}</strong><template v-else>{{ part }}</template></template></p>
                       <div
                         v-if="message.reply?.matches.length"
                         class="match-list"
@@ -3020,27 +3006,12 @@ function baiduTaskStateLabel(state: string) {
                       本机 · {{ model }}
                     </option>
                   </select>
-                  <button class="primary-button" type="submit" :disabled="!agentCanSend || modelConsentRef?.isBusy()">
-                    <Send :size="15" />发送
+                  <button class="primary-button" type="submit" :disabled="!agentCanSend || agentThinking || modelConsentRef?.isBusy()">
+                    <Send :size="15" />{{ agentThinking ? '思考中…' : '发送' }}
                   </button>
                 </form>
               </div>
             </section>
-            <div v-if="agentSettingsOpen" class="modal-backdrop agent-settings-backdrop" @click.self="agentSettingsOpen = false" @keydown.esc="agentSettingsOpen = false">
-              <section class="confirm-modal agent-settings-modal" role="dialog" aria-modal="true" aria-labelledby="agent-settings-title">
-                <header class="agent-settings-modal-heading"><div><span class="eyebrow">模型与运行方式</span><h2 id="agent-settings-title">Agent 设置</h2></div><button class="icon-button agent-settings-close" type="button" aria-label="关闭 Agent 设置" @click="agentSettingsOpen = false"><X :size="18" /></button></header>
-                <div class="agent-settings-body">
-                  <OllamaOnboarding :service="api.model" :provider-config="api.modelProviderConfig" />
-                  <CloudModelSettings :service="api.modelProviderConfig" @updated="refreshAgentModelChoices" />
-                  <AgentLocalFileActions
-                    v-if="api.fileActions"
-                    :service="api.fileActions"
-                    :matches="latestAgentMatches"
-                    :demo="isMock"
-                  />
-                </div>
-              </section>
-            </div>
             <AgentActionCard
               v-if="pendingAgentAction?.reply?.proposedAction"
               :action="pendingAgentAction.reply.proposedAction"
@@ -3267,13 +3238,8 @@ function baiduTaskStateLabel(state: string) {
                     type="checkbox"
                   />包含文件清单与 SHA-256 校验文件</label
                 >
-                <div class="consent-box">
-                  <ShieldCheck :size="16" /><span
-                    >交付包写入独立目录；不会移动或改写原始素材。</span
-                  >
-                </div>
                 <button
-                  class="primary-button full-width"
+                  class="primary-button full-width delivery-submit"
                   @click="createDelivery"
                   :disabled="!deliverySelection.length"
                 >
@@ -3297,7 +3263,8 @@ function baiduTaskStateLabel(state: string) {
               <nav class="panel settings-nav">
                 <a href="#general">通用</a
                 ><a href="#backup-settings">备份与校验</a
-                ><a href="#naming">命名与 AI</a><a href="#quality">质量分析</a
+                ><a href="#naming">命名与 AI</a
+                ><a href="#agent-model">Agent 与模型</a><a href="#quality">质量分析</a
                 ><a href="#cloud">百度网盘</a
                 ><a href="#updates">版本更新</a>
                 <a href="#privacy">隐私安全</a>
@@ -3418,6 +3385,24 @@ function baiduTaskStateLabel(state: string) {
                     ><button class="text-button" @click="setPage('presets')">
                       管理预设
                     </button>
+                  </div>
+                </section>
+                <section id="agent-model" class="settings-section agent-model-section">
+                  <div class="panel-heading agent-model-heading">
+                    <div>
+                      <h3>Agent 与模型</h3>
+                      <p>配置云端模型与本机 Ollama 模型，以及本机文件操作；密钥仅保存在本机凭据文件，云端请求发送前仍需逐次确认。</p>
+                    </div>
+                  </div>
+                  <div class="agent-model-stack">
+                    <CloudModelSettings :service="api.modelProviderConfig" @updated="refreshAgentModelChoices" />
+                    <OllamaOnboarding :service="api.model" :provider-config="api.modelProviderConfig" />
+                    <AgentLocalFileActions
+                      v-if="api.fileActions"
+                      :service="api.fileActions"
+                      :matches="latestAgentMatches"
+                      :demo="isMock"
+                    />
                   </div>
                 </section>
                 <section id="quality" class="panel settings-section">

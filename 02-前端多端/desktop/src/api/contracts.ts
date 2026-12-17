@@ -189,6 +189,8 @@ export interface DesktopApi {
       target: string,
       confirmSourceRemoval: boolean,
     ): Promise<ArchiveTask>;
+    /** 从复制流程已扫描的来源直接发起转移（校验通过后于任务详情再次确认移除来源）。 */
+    startFromSource?(payload: BackupPayload): Promise<ArchiveTask>;
   };
   library: {
     searchPage(

@@ -105,7 +105,11 @@ export function createMockApi(): DesktopApi {
       async inspect() { await delay(260); return fileData.map(file => ({ ...file, selected: file.kind !== 'other' })) },
       async start(ids, target, confirmSourceRemoval) {
         await delay(220)
-        return { id: `YX-MOVE-${Date.now().toString().slice(-5)}`, name: '老内容转移演示', state: confirmSourceRemoval ? 'running' : 'failed', createdAt: '刚刚', files: ids.length, size: '12.4 GB', progress: 0, speed: '0 MB/s', phase: confirmSourceRemoval ? '复制并校验目标' : '等待来源移除确认', source: '旧素材目录', destinations: [{ id: 'local', name: target, state: 'queued', progress: 0 }] }
+        return { id: `YX-MOVE-${Date.now().toString().slice(-5)}`, name: '转移老内容演示', state: confirmSourceRemoval ? 'running' : 'failed', createdAt: '刚刚', files: ids.length, size: '12.4 GB', progress: 0, speed: '0 MB/s', phase: confirmSourceRemoval ? '复制并校验目标' : '等待来源移除确认', source: '旧素材目录', destinations: [{ id: 'local', name: target, state: 'queued', progress: 0 }] }
+      },
+      async startFromSource(payload) {
+        await delay(220)
+        return { id: `YX-MOVE-${Date.now().toString().slice(-5)}`, kind: 'transfer', verify: true, name: '复制内容演示', state: 'running', createdAt: '刚刚', files: 12, size: '12.4 GB', progress: 0, speed: '0 MB/s', phase: '复制并校验目标', source: payload.sourceId, destinations: [{ id: 'local', name: payload.destinations[0] || '本机目录', state: 'queued', progress: 0 }] }
       },
     },
     library: {
