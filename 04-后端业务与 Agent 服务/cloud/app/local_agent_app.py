@@ -29,6 +29,7 @@ from .local_tool_protocol import (
 )
 from .local_turn_service import LocalTurnError, LocalTurnService
 from .models import Device
+from .naming_suggestions import NamingRequest, suggest
 from .store import DeviceUnavailable, SQLStore, SessionDeleted, StoreConflict, StoreUnavailable
 
 LOCAL_OWNER = "local-desktop-owner"
@@ -196,6 +197,25 @@ def create_local_agent_app(*, settings: Settings | None = None, token: str | Non
             "executionAuthorized": False,
             "cloudFallback": False,
         }
+
+    @app.post("/v1/agent/naming-suggestions")
+    def naming_suggestions(
+        payload: NamingRequest,
+        request: Request,
+        principal: Principal = Depends(_require_local_principal),
+    ):
+        _check_local_runtime(request, principal)
+        from .model_provider import ModelUnavailable, credential_for_owner
+
+        credential = credential_for_owner(request.app.state.settings.model_owner_credentials, LOCAL_OWNER, allow_local=True)
+        if (credential.provider, credential.model) != (payload.provider, payload.model):
+            raise HTTPException(status_code=409, detail={"code": "LOCAL_MODEL_CONFIGURATION_CHANGED"})
+        try:
+            return suggest(credential, payload)
+        except ValueError:
+            raise HTTPException(status_code=422, detail={"code": "INVALID_NAMING_CLUES"}) from None
+        except ModelUnavailable:
+            raise HTTPException(status_code=502, detail={"code": "NAMING_MODEL_UNAVAILABLE"}) from None
 
     @app.get("/v1/agent/local-models")
     def local_models(

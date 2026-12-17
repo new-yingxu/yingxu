@@ -20,17 +20,6 @@ case "${1:-build}" in
     if [[ -z "${SDKROOT:-}" && -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ]]; then
       export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
     fi
-    # createUpdaterArtifacts 已开启：没有私钥就出不了签名更新包，构建会直接失败。
-    # 私钥放在已 gitignore 的 12-本地运行/配置/updater/，CI 用 TAURI_SIGNING_PRIVATE_KEY secret。
-    SIGN_KEY="$ROOT/12-本地运行/配置/updater/yingxu-updater.key"
-    if [[ -f "$SIGN_KEY" && -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
-      export TAURI_SIGNING_PRIVATE_KEY="$SIGN_KEY"
-      export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}"
-    fi
-    [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]] || {
-      echo "缺少更新签名私钥（$SIGN_KEY），无法生成可自动更新的安装包。" >&2
-      exit 1
-    }
     cd "$ROOT/02-前端多端/desktop"
     pnpm build
     cd "$HOST"
@@ -43,7 +32,7 @@ case "${1:-build}" in
     # 内置百度网盘应用凭证：有真实配置文件就用它，没有则用仓库占位文件（空值=未内置）。
     BAIDU_CONF="$ROOT/12-本地运行/配置/baidu-app.json"
     [[ -f "$BAIDU_CONF" ]] || BAIDU_CONF="$HOST/baidu-app.json"
-    config="$(python3 -c 'import json,sys; print(json.dumps({"bundle":{"resources":{sys.argv[1]+"/":"agent-sidecar/yingxu-local-agent/",sys.argv[2]:"baidu-app.json"}}}))' "$AGENT" "$BAIDU_CONF")"
+    config="$(python3 -c 'import json,sys; print(json.dumps({"bundle":{"createUpdaterArtifacts":False,"resources":{sys.argv[1]+"/":"agent-sidecar/yingxu-local-agent/",sys.argv[2]:"baidu-app.json"}}}))' "$AGENT" "$BAIDU_CONF")"
     pnpm dlx @tauri-apps/cli@2.12.4 build --target aarch64-apple-darwin --bundles app \
       --config "$config"
     built="$TARGET/aarch64-apple-darwin/release/bundle/macos/影序.app"

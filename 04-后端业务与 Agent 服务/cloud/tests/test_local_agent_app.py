@@ -77,6 +77,23 @@ class LocalAgentApp(unittest.TestCase):
         self.assertFalse(missing.json()["configured"])
         self.assertEqual(missing.json()["availability"], "model_not_installed")
 
+    def test_naming_suggestions_require_auth_and_only_return_requested_fields(self):
+        endpoint = "/v1/agent/naming-suggestions"
+        payload = {"provider": "ollama", "model": "qwen2.5:7b",
+                   "clues": ["杭州春游"], "fields": ["event"]}
+        self.assertEqual(self.client.post(endpoint, json=payload).status_code, 401)
+        with patch("app.model_provider._tool_provider_request") as provider:
+            provider.return_value = {"choices": [{"message": {"content": '{"event":"春游"}'}}]}
+            response = self.client.post(endpoint, json=payload, headers=self.headers)
+            self.assertEqual(response.json(), {"event": "春游"})
+            self.assertEqual(provider.call_args.kwargs["tools"], [])
+            provider.return_value = {"choices": [{"message": {"content": '{"location":"杭州"}'}}]}
+            self.assertEqual(self.client.post(endpoint, json=payload, headers=self.headers).status_code, 502)
+            provider.reset_mock()
+            response = self.client.post(endpoint, json={**payload, "model": "another"}, headers=self.headers)
+            self.assertEqual(response.status_code, 409)
+            provider.assert_not_called()
+
     def test_local_model_catalog_is_authenticated_bounded_and_pathless(self):
         unauthorized = self.client.get("/v1/agent/local-models")
         self.assertEqual(unauthorized.status_code, 401)

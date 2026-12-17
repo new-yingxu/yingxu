@@ -107,7 +107,7 @@ onUnmounted(() => { if (expiryTicker) clearInterval(expiryTicker) })
 <template>
   <section class="local-file-actions" aria-label="本机 Agent 文件操作">
     <header>
-      <div><h3>本机文件操作<span v-if="demo">（演示）</span></h3><p v-if="demo">当前使用合成素材演示操作预览与回执，不会修改任何本地文件。</p><p v-else>先由你选择素材或隔离副本，再查看本机生成的操作预览；每次改名、移动或清理都要单独确认。</p></div>
+      <div><h3>本机文件操作<span v-if="demo">（演示）</span></h3><p v-if="demo">当前使用合成素材演示操作预览与回执，不会修改任何本地文件。</p></div>
       <button class="secondary-button compact" :disabled="busy" @click="refreshQuarantine">刷新隔离列表</button>
     </header>
 
@@ -155,7 +155,7 @@ onUnmounted(() => { if (expiryTicker) clearInterval(expiryTicker) })
         <dt v-if="preview.sha256">SHA-256</dt><dd v-if="preview.sha256">{{ preview.sha256 }}</dd>
       </dl>
       <p v-if="previewExpired" class="error-text">预览已过期。请取消后重新发起，系统不会执行过期操作。</p>
-      <p v-else>确认前不会执行此操作。拒绝会留下“已取消”回执。</p>
+
       <div class="action-buttons"><button class="secondary-button" :disabled="busy" @click="decide(false)">取消操作</button><button class="primary-button" :disabled="busy || previewExpired" @click="decide(true)">{{ demo ? '确认演示操作' : '确认并执行' }}</button></div>
     </section>
 
@@ -169,7 +169,7 @@ onUnmounted(() => { if (expiryTicker) clearInterval(expiryTicker) })
       <p v-if="receipt.tool === 'cleanup_quarantine' && receipt.status === 'succeeded'" class="restore-boundary">
         原始素材未动。这份隔离副本仍可通过系统废纸篓恢复；放回后刷新隔离列表即可重新校验并更新状态。
       </p>
-      <p>云端执行授权：否</p>
+
     </section>
     <p v-if="notice" class="notice-text" role="status">{{ notice }}</p>
     <p v-if="error" class="error-text" role="alert">{{ error }}</p>

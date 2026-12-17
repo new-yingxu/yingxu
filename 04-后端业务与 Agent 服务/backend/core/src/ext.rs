@@ -141,11 +141,11 @@ impl Engine {
             "backup.scanReport" => {
                 const MAX_SKIPPED: usize = 200;
                 let a: ScanArg = decode(p)?;
-                let source = crate::fsops::local_directory(&a.source)?;
+                let source = crate::fsops::backup_source(&a.source)?;
                 if self.store.root.starts_with(&source) || source.starts_with(&self.store.root) {
                     return Err(CoreError::new("APP_DATA_OVERLAP", "不能扫描应用数据目录"));
                 }
-                let report = crate::fsops::scan_report(&source)?;
+                let report = crate::fsops::backup_scan_report(&source)?;
                 let scanned = report.files.len();
                 let skipped_total = report.skipped.len();
                 let skipped: Vec<_> = report.skipped.into_iter().take(MAX_SKIPPED).collect();

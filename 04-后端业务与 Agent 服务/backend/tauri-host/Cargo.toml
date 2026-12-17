@@ -19,6 +19,9 @@ rand = "0.8.5"
 rsa = { version = "0.9.9", features = ["pem"] }
 zeroize = { version = "1.9.1", features = ["derive"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+rfd = { version = "0.17.2", default-features = false }
+
 [dev-dependencies]
 rusqlite = "0.41.0"
 

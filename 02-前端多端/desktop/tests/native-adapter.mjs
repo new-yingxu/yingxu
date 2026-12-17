@@ -85,7 +85,7 @@ let savedJobId;
 async function invoke(command, args) {
   if (command === "select_directory")
     return {
-      path: args.purpose === "source" ? source : destination,
+      path: args.purpose === "destination" ? destination : source,
       purpose: args.purpose,
     };
   assert.equal(command, "backend_request");

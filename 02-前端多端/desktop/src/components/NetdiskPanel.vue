@@ -74,8 +74,8 @@ const allowed=(id:string)=>providers.value.some(p=>p.id===id&&p.approval==='appr
 onMounted(()=>void refresh());const timer=window.setInterval(()=>{if(!document.hidden&&running.value.length)void refresh()},1000)
 onUnmounted(()=>{alive=false;window.clearInterval(timer);stopAutoPoll();if(copyTimer)window.clearTimeout(copyTimer);auth.value=null})
 </script>
-<template><div class="netdisk-native"><div class="panel-heading"><div><h3>个人网盘授权与上传队列</h3><p>百度按实际资质与授权状态启用；排队不等于已上传。</p></div><button class="secondary-button compact" :disabled="loading" @click="refresh">刷新网盘状态</button></div>
- <div v-for="p in providers" :key="p.id" class="provider-row"><span><b>{{p.display}}</b><small>{{p.approval!=='approved' ? p.approval==='no_public_api'?'无公开第三方 API':p.authorized?'资质未获批；检测到既有授权，上传未启用':'资质未获批' : p.authorized?'本机已授权（凭据存于本机文件）':'资质已获批，尚未授权'}}</small></span><button v-if="p.approval==='approved'&&p.realUploadAvailable&&!p.authorized" class="secondary-button compact" :disabled="loading" @click="connect(p.id)">连接个人网盘</button><button v-if="p.authorized" class="text-button" :disabled="loading" @click="action(()=>api.unbind(p.id))">解除本机授权</button></div>
+<template><div class="netdisk-native"><div class="panel-heading"><div><h3>网盘授权与上传</h3></div><button class="secondary-button compact" :disabled="loading" @click="refresh">刷新网盘状态</button></div>
+ <div v-for="p in providers" :key="p.id" class="provider-row"><span><b>{{p.display}}</b><small>{{p.approval!=='approved' ? p.approval==='no_public_api'?'无公开第三方 API':p.authorized?'资质未获批；检测到既有授权，上传未启用':'资质未获批' : p.authorized?'已授权':'资质已获批，尚未授权'}}</small></span><button v-if="p.approval==='approved'&&p.realUploadAvailable&&!p.authorized" class="secondary-button compact" :disabled="loading" @click="connect(p.id)">连接个人网盘</button><button v-if="p.authorized" class="text-button" :disabled="loading" @click="action(()=>api.unbind(p.id))">解除本机授权</button></div>
  <section v-if="auth" class="auth-card">
    <div class="auth-head">
      <span class="auth-step">授权</span>

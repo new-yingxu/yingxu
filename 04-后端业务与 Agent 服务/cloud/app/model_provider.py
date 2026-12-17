@@ -1,6 +1,7 @@
 """Bounded model transports for CloudBase and the accountless desktop BYOK Agent."""
 from dataclasses import dataclass,field
 import json
+import logging
 import re
 from urllib.error import HTTPError,URLError
 from urllib.request import Request,build_opener,HTTPRedirectHandler,ProxyHandler
@@ -10,6 +11,8 @@ ENDPOINTS={
     'deepseek': 'https://api.deepseek.com/chat/completions',
 }
 MAX_RESPONSE=1024*1024
+CLOUD_MODEL_TIMEOUT = 45
+LOGGER = logging.getLogger(__name__)
 
 
 class ModelNotConfigured(ValueError):
@@ -47,6 +50,8 @@ def credential_for_owner(secret,owner,allow_local=False):
         if not isinstance(key,str) or not key.strip() or '\n' in key or '\r' in key:raise ValueError()
         if not isinstance(model,str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,100}',model):raise ValueError()
         if (provider=='dashscope' and region!='beijing') or (provider=='deepseek' and region!='global'):raise ValueError()
+        if provider == 'deepseek' and model in {'deepseek-v4-flash', 'deepseek-chat', 'deepseek-reasoner'}:
+            model = 'deepseek-flash'
         return ModelCredential(key,model,region,provider)
     except (ValueError,TypeError,AttributeError):
         raise ModelNotConfigured('owner model credential is not configured') from None
@@ -87,7 +92,7 @@ def generate_answer(credential,query,matches,*,invoke_tool=None):
     req=Request(endpoint,data=json.dumps(body,ensure_ascii=False).encode('utf-8'),method='POST',headers=headers)
     try:
         opener=build_opener(ProxyHandler({}),NoRedirect()) if local else build_opener(NoRedirect())
-        with opener.open(req,timeout=60 if local else 15) as response:
+        with opener.open(req,timeout=60 if local else CLOUD_MODEL_TIMEOUT) as response:
             raw=response.read(MAX_RESPONSE+1)
         if len(raw)>MAX_RESPONSE:raise ValueError()
         result=json.loads(raw)
@@ -100,6 +105,7 @@ def generate_answer(credential,query,matches,*,invoke_tool=None):
         counts={k:v for k,v in usage.items() if k in ('prompt_tokens','completion_tokens','total_tokens') and isinstance(v,int) and not isinstance(v,bool) and v>=0}
         return {'answer':answer,'model':credential.model,'provider':credential.provider,'usage':counts,'executionAuthorized':False}
     except HTTPError as exc:
+        LOGGER.warning('模型服务 %s 返回 HTTP %d', credential.provider, exc.code)
         exc.close()
         raise ModelUnavailable('model provider request failed') from None
     except (URLError,TimeoutError,ValueError,KeyError,IndexError,TypeError,AttributeError):
@@ -142,14 +148,16 @@ def _tool_provider_request(credential,messages,*,tools=None,max_tokens=None):
     req=Request(endpoint,data=raw_body,method='POST',headers=headers)
     try:
         opener=build_opener(ProxyHandler({}),NoRedirect()) if local else build_opener(NoRedirect())
-        with opener.open(req,timeout=60 if local else 15) as response:
+        with opener.open(req,timeout=60 if local else CLOUD_MODEL_TIMEOUT) as response:
             raw=response.read(MAX_RESPONSE+1)
         if len(raw)>MAX_RESPONSE:raise ValueError('oversized provider response')
         return json.loads(raw)
     except HTTPError as exc:
+        LOGGER.warning('模型服务 %s 返回 HTTP %d', credential.provider, exc.code)
         exc.close()
         raise ModelUnavailable('model provider request failed') from None
-    except (URLError,TimeoutError,ValueError,TypeError):
+    except (URLError,TimeoutError,ValueError,TypeError) as exc:
+        LOGGER.warning('模型服务 %s 请求失败（%s）', credential.provider, type(getattr(exc, 'reason', exc)).__name__)
         raise ModelUnavailable('model provider unavailable or returned invalid tools') from None
 
 

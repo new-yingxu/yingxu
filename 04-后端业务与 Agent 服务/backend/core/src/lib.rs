@@ -14,6 +14,7 @@ pub use model::*;
 
 pub mod file_actions;
 pub mod media;
+pub mod naming;
 pub mod netdisk;
 pub mod netdisk_baidu;
 pub mod quarantine;

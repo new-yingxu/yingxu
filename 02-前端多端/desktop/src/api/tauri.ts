@@ -71,10 +71,10 @@ interface RawMediaPage {
   limit: number;
   hasMore: boolean;
 }
-const fieldLabels: Record<string, string> = {
+export const presetFieldLabels: Readonly<Record<string, string>> = {
   date: "日期",
-  event: "事件",
   location: "地点",
+  event: "事件",
   device: "设备",
   kind: "类型",
   custom: "自定义文本",
@@ -84,7 +84,7 @@ function mapPreset(p: RawPreset): NamePreset {
     id: p.id,
     name: p.name,
     isDefault: p.isDefault,
-    pattern: p.fields.map((f) => fieldLabels[f] || f).join(" / "),
+    pattern: p.fields.map((f) => presetFieldLabels[f] || f).join(" / "),
   };
 }
 export function createTauriApi(options: Options = {}): AppApi {
@@ -433,7 +433,12 @@ export function createTauriApi(options: Options = {}): AppApi {
     },
     backup: {
       async scan(providedSource?: string) {
-        const source = providedSource?.trim() || (await chooseDirectory("source"));
+        let source = providedSource?.trim();
+        if (!source) {
+          const selection = await invoke<{ path: string } | null>("select_directory", { purpose: "backup_source" });
+          if (!selection) throw new ApiError("USER_CANCELLED", "已取消来源选择");
+          source = selection.path;
+        }
         const report = await rpc<ScanReport & { files: { relative: string; fingerprint: { bytes: number } }[] }>("backup.scanReport", { source });
         const rows = report.files;
         return { scanReport: { skipped: report.skipped, scanned: report.scanned, skippedTotal: report.skippedTotal, skippedTruncated: report.skippedTruncated },
@@ -539,7 +544,7 @@ export function createTauriApi(options: Options = {}): AppApi {
       list: listPresets,
       async save(p) {
         const reverse = Object.fromEntries(
-          Object.entries(fieldLabels).map(([key, label]) => [label, key]),
+          Object.entries(presetFieldLabels).map(([key, label]) => [label, key]),
         );
         const fields = p.pattern
           .split("/")

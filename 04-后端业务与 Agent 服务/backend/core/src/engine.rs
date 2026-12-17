@@ -56,7 +56,16 @@ impl Engine {
                 "转移必须校验 SHA-256",
             ));
         }
-        request.source = fsops::local_directory(&request.source)?;
+        request.source = if request.transfer {
+            fsops::local_directory(&request.source)?
+        } else {
+            fsops::backup_source(&request.source)?
+        };
+        let source_root = if request.source.is_dir() {
+            request.source.as_path()
+        } else {
+            request.source.parent().unwrap()
+        };
         if request.source.starts_with(&self.store.root)
             || self.store.root.starts_with(&request.source)
         {
@@ -97,7 +106,7 @@ impl Engine {
         if let Some(p) = &request.subdirectory {
             fsops::relative(p)?;
         }
-        let report = fsops::scan_report(&request.source)?;
+        let report = fsops::backup_scan_report(&request.source)?;
         let mut files = report.files;
         if !request.selected.is_empty() {
             for rel in &request.selected {
@@ -127,7 +136,7 @@ impl Engine {
         let plan = Plan {
             id: id(),
             created_at: now(),
-            source_identity: fsops::fingerprint(&std::fs::metadata(&request.source)?),
+            source_identity: fsops::fingerprint(&std::fs::metadata(source_root)?),
             request,
             files,
             total_bytes,
@@ -195,12 +204,19 @@ impl Engine {
                 "预检计划已超过 30 分钟，请重新扫描",
             ));
         }
-        if fsops::fingerprint(&std::fs::metadata(&p.request.source)?).identity
+        let source_root = if p.request.source.is_dir() {
+            p.request.source.clone()
+        } else if !p.request.transfer && fsops::backup_source(&p.request.source)?.is_file() {
+            p.request.source.parent().unwrap().to_path_buf()
+        } else {
+            return Err(CoreError::new("SOURCE_CHANGED", "来源已变化"));
+        };
+        if fsops::fingerprint(&std::fs::metadata(&source_root)?).identity
             != p.source_identity.identity
         {
             return Err(CoreError::new("SOURCE_CHANGED", "来源设备已变化"));
         }
-        let source = SafeDir::open(&p.request.source)?;
+        let source = SafeDir::open(&source_root)?;
         for f in &p.files {
             if fsops::fingerprint(&source.read(&f.relative)?.metadata()?) != f.fingerprint {
                 return Err(CoreError::new("SOURCE_CHANGED", f.relative.display()));
@@ -245,7 +261,7 @@ impl Engine {
             .into(),
             state: "queued".into(),
             phase: "queued".into(),
-            source: p.request.source,
+            source: source_root,
             source_identity: p.source_identity,
             verify: p.request.verify,
             created_at: now(),

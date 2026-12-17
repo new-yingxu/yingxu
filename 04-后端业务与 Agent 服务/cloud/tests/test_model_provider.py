@@ -113,7 +113,7 @@ class ModelProvider(unittest.TestCase):
         self.assertNotIn('/private',request.data.decode())
         self.assertNotIn('gps',request.data.decode())
         self.assertNotIn('tools',payload)
-        self.assertEqual(opener.open.call_args.kwargs['timeout'],15)
+        self.assertEqual(opener.open.call_args.kwargs['timeout'],45)
         self.assertEqual(result['usage']['total_tokens'],5)
         self.assertFalse(result['executionAuthorized'])
 

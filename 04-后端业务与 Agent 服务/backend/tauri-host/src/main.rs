@@ -73,6 +73,8 @@ struct HostState {
     worker_ready: Arc<AtomicBool>,
     worker: Mutex<Option<std::thread::JoinHandle<()>>>,
     sources: Mutex<HashSet<PathBuf>>,
+    file_sources: Mutex<HashSet<PathBuf>>,
+    dropped_backup_source: Mutex<Option<PathBuf>>,
     targets: Mutex<HashSet<PathBuf>>,
     directory_grants: Mutex<HashMap<String, (String, PathBuf)>>,
     pending_agent_actions: Mutex<HashMap<String, PendingOpenAction>>,
@@ -920,16 +922,122 @@ fn stop_local_agent_process(process: &mut LocalAgentProcess) {
     let _ = process.child.wait();
 }
 
+fn pick_backup_source(app: &tauri::AppHandle) -> Result<Option<PathBuf>, CoreError> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("添加文件或文件夹")
+            .set_can_create_directories(false);
+        if let Some(window) = app.get_webview_window("main") {
+            dialog = dialog.set_parent(&window);
+        }
+        Ok(dialog.pick_file_or_folder())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use tauri_plugin_dialog::MessageDialogResult;
+
+        let choice = app
+            .dialog()
+            .message("请选择要添加的来源")
+            .title("添加文件")
+            .buttons(MessageDialogButtons::YesNoCancelCustom(
+                "文件".into(),
+                "文件夹".into(),
+                "取消".into(),
+            ))
+            .blocking_show_with_result();
+        let dialog = app.dialog().file();
+        let selected = match choice {
+            MessageDialogResult::Yes => dialog.blocking_pick_file(),
+            MessageDialogResult::No => dialog.blocking_pick_folder(),
+            MessageDialogResult::Custom(label) if label == "文件" => dialog.blocking_pick_file(),
+            MessageDialogResult::Custom(label) if label == "文件夹" => {
+                dialog.blocking_pick_folder()
+            }
+            _ => None,
+        };
+        selected
+            .map(|item| {
+                item.into_path()
+                    .map_err(|err| CoreError::new("INVALID_SOURCE", err))
+            })
+            .transpose()
+    }
+}
+
+fn grant_backup_source(state: &HostState, path: PathBuf) -> Result<PathBuf, CoreError> {
+    // 系统选择器或拖放可能返回经 macOS 临时目录别名访问的来源。
+    #[cfg(target_os = "macos")]
+    let path = if let Ok(relative) = path.strip_prefix("/var") {
+        Path::new("/private/var").join(relative)
+    } else {
+        path
+    };
+    let path = yingxu_core::fsops::backup_source(&path)?;
+    let grants = if path.is_dir() {
+        &state.sources
+    } else {
+        &state.file_sources
+    };
+    grants
+        .lock()
+        .map_err(|_| CoreError::new("STATE_UNAVAILABLE", "来源授权状态不可用"))?
+        .insert(path.clone());
+    Ok(path)
+}
+
+#[tauri::command]
+async fn accept_backup_drop(
+    window: tauri::WebviewWindow,
+    path: PathBuf,
+) -> Result<PathBuf, CoreError> {
+    if window.label() != "main" {
+        return Err(CoreError::new(
+            "PERMISSION_DENIED",
+            "只有主窗口可以添加来源",
+        ));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = window.state::<HostState>();
+        // 仅接受系统刚刚拖入的准确路径，前端不能自行授权别的文件。
+        let dropped = state
+            .dropped_backup_source
+            .lock()
+            .map_err(|_| CoreError::new("STATE_UNAVAILABLE", "拖放状态不可用"))?
+            .take();
+        if dropped.as_ref() != Some(&path) {
+            return Err(CoreError::new(
+                "DIRECTORY_GRANT_REQUIRED",
+                "请重新拖入文件或文件夹",
+            ));
+        }
+        grant_backup_source(&state, path)
+    })
+    .await
+    .map_err(|err| CoreError::new("BACKGROUND_TASK_FAILED", err))?
+}
+
 #[tauri::command]
 async fn select_directory(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     purpose: String,
 ) -> Result<serde_json::Value, CoreError> {
-    if window.label() != "main" || !["source", "destination"].contains(&purpose.as_str()) {
+    if window.label() != "main"
+        || !["source", "destination", "backup_source"].contains(&purpose.as_str())
+    {
         return Err(CoreError::new("PERMISSION_DENIED", "目录选择来源无效"));
     }
     tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<HostState>();
+        if purpose == "backup_source" {
+            let Some(path) = pick_backup_source(&app)? else {
+                return Ok(serde_json::Value::Null);
+            };
+            let path = grant_backup_source(&state, path)?;
+            return Ok(serde_json::json!({"path": path, "purpose": purpose}));
+        }
         let selected = app
             .dialog()
             .file()
@@ -946,7 +1054,6 @@ async fn select_directory(
             .into_path()
             .map_err(|e| CoreError::new("INVALID_LOCAL_DIRECTORY", e))?;
         let path = yingxu_core::fsops::local_directory(&path)?;
-        let state = app.state::<HostState>();
         let grants = if purpose == "source" {
             &state.sources
         } else {
@@ -1315,9 +1422,15 @@ fn check_paths(state: &HostState, request: &Request) -> Result<(), CoreError> {
     if request.method == "worker.runNext" {
         return Err(CoreError::new("PERMISSION_DENIED", "worker 由桌面宿主管理"));
     }
-    let check = |path: &str, source: bool| -> Result<(), CoreError> {
-        let path = yingxu_core::fsops::local_directory(&PathBuf::from(path))?;
-        let grants = if source {
+    let check = |path: &str, source: bool, allow_file: bool| -> Result<(), CoreError> {
+        let path = if allow_file {
+            yingxu_core::fsops::backup_source(Path::new(path))?
+        } else {
+            yingxu_core::fsops::local_directory(Path::new(path))?
+        };
+        let grants = if source && allow_file && path.is_file() {
+            &state.file_sources
+        } else if source {
             &state.sources
         } else {
             &state.targets
@@ -1329,7 +1442,7 @@ fn check_paths(state: &HostState, request: &Request) -> Result<(), CoreError> {
         {
             return Err(CoreError::new(
                 "DIRECTORY_GRANT_REQUIRED",
-                "先通过原生选择器选择目录",
+                "先通过原生选择器选择来源或目的地",
             ));
         }
         Ok(())
@@ -1345,7 +1458,7 @@ fn check_paths(state: &HostState, request: &Request) -> Result<(), CoreError> {
     .contains(&request.method.as_str())
     {
         if let Some(path) = p["source"].as_str() {
-            check(path, true)?;
+            check(path, true, request.method.starts_with("backup."))?;
         }
         if let Some(targets) = p["destinations"].as_array() {
             for target in targets {
@@ -1354,6 +1467,7 @@ fn check_paths(state: &HostState, request: &Request) -> Result<(), CoreError> {
                         .as_str()
                         .ok_or_else(|| CoreError::new("INVALID_PARAMS", "目的地必须是目录"))?,
                     false,
+                    false,
                 )?;
             }
         }
@@ -1361,7 +1475,7 @@ fn check_paths(state: &HostState, request: &Request) -> Result<(), CoreError> {
     if ["reports.export", "restore.start", "delivery.create"].contains(&request.method.as_str())
         && let Some(path) = p["destination"].as_str()
     {
-        check(path, false)?;
+        check(path, false, false)?;
     }
     if request.method == "jobs.start" {
         let plan: yingxu_core::Plan = state.engine.store.get(
@@ -1376,12 +1490,14 @@ fn check_paths(state: &HostState, request: &Request) -> Result<(), CoreError> {
                 .to_str()
                 .ok_or_else(|| CoreError::new("INVALID_PATH_ENCODING", "目录不是 UTF-8"))?,
             true,
+            !plan.request.transfer,
         )?;
         for target in plan.request.destinations {
             check(
                 target
                     .to_str()
                     .ok_or_else(|| CoreError::new("INVALID_PATH_ENCODING", "目录不是 UTF-8"))?,
+                false,
                 false,
             )?;
         }
@@ -1443,6 +1559,68 @@ async fn backend_request(
             error: Some(CoreError::new("BACKGROUND_TASK_FAILED", e)),
         },
     }
+}
+
+#[tauri::command]
+async fn backup_naming_hints(
+    window: tauri::WebviewWindow,
+    source: String,
+) -> Result<yingxu_core::naming::NamingHints, CoreError> {
+    if window.label() != "main" {
+        return Err(CoreError::new(
+            "PERMISSION_DENIED",
+            "仅主窗口可识别备份来源",
+        ));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = window.state::<HostState>();
+        let source = yingxu_core::fsops::backup_source(Path::new(&source))?;
+        let grants = if source.is_dir() {
+            &state.sources
+        } else {
+            &state.file_sources
+        };
+        if !grants
+            .lock()
+            .map_err(|_| CoreError::new("STATE_UNAVAILABLE", "来源状态不可用"))?
+            .contains(&source)
+            || source.starts_with(&state.engine.store.root)
+            || state.engine.store.root.starts_with(&source)
+        {
+            return Err(CoreError::new(
+                "DIRECTORY_GRANT_REQUIRED",
+                "请先选择备份来源",
+            ));
+        }
+        yingxu_core::naming::collect(&source)
+    })
+    .await
+    .map_err(|_| CoreError::new("BACKGROUND_TASK_FAILED", "读取命名线索失败"))?
+}
+
+#[tauri::command]
+async fn backup_naming_suggest(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    payload: serde_json::Value,
+) -> Result<serde_json::Value, CoreError> {
+    if window.label() != "main" || payload.to_string().len() > 8192 {
+        return Err(CoreError::new("INVALID_PARAMS", "命名识别请求无效"));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<HostState>();
+        let (port, token) = local_agent_endpoint(&app, &state)?;
+        local_agent_request(
+            port,
+            &token,
+            "POST",
+            "/v1/agent/naming-suggestions",
+            Some(&payload),
+            Duration::from_secs(75),
+        )
+    })
+    .await
+    .map_err(|_| CoreError::new("BACKGROUND_TASK_FAILED", "模型识别失败"))?
 }
 
 #[tauri::command]
@@ -2235,9 +2413,12 @@ fn main() {
             open_authorize_url,
             open_release_page,
             select_directory,
+            accept_backup_drop,
             backend_request,
             baidu_request,
             agent_local_status,
+            backup_naming_hints,
+            backup_naming_suggest,
             agent_local_models,
             agent_model_provider_config,
             agent_local_turn,
@@ -2362,6 +2543,8 @@ fn main() {
                 worker_ready: ready,
                 worker: Mutex::new(Some(thread)),
                 sources: Mutex::new(HashSet::new()),
+                file_sources: Mutex::new(HashSet::new()),
+                dropped_backup_source: Mutex::new(None),
                 targets: Mutex::new(HashSet::new()),
                 directory_grants: Mutex::new(HashMap::new()),
                 pending_agent_actions: Mutex::new(HashMap::new()),
@@ -2420,6 +2603,23 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "main"
+                && let tauri::WindowEvent::DragDrop(event) = event
+                && let Some(state) = window.try_state::<HostState>()
+                && let Ok(mut pending) = state.dropped_backup_source.lock()
+            {
+                match event {
+                    tauri::DragDropEvent::Drop { paths, .. } if paths.len() == 1 => {
+                        *pending = paths.first().cloned();
+                    }
+                    tauri::DragDropEvent::Enter { .. }
+                    | tauri::DragDropEvent::Drop { .. }
+                    | tauri::DragDropEvent::Leave => {
+                        *pending = None;
+                    }
+                    _ => {}
+                }
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "tray-agent" {
                     api.prevent_close();
@@ -2784,6 +2984,8 @@ mod agent_action_tests {
             worker_ready: Arc::new(AtomicBool::new(false)),
             worker: Mutex::new(None),
             sources: Mutex::new(HashSet::new()),
+            file_sources: Mutex::new(HashSet::new()),
+            dropped_backup_source: Mutex::new(None),
             targets: Mutex::new(HashSet::new()),
             directory_grants: Mutex::new(HashMap::new()),
             pending_agent_actions: Mutex::new(HashMap::new()),

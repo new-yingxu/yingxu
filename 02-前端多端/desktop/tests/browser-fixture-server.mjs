@@ -93,10 +93,10 @@ const server = http.createServer(async (req, res) => {
     const { command, args } = JSON.parse(raw);
     let result;
     if (command === "select_directory") {
-      if (!["source", "destination"].includes(args?.purpose))
+      if (!["source", "backup_source", "destination"].includes(args?.purpose))
         throw new Error("Purpose");
       result = {
-        path: args.purpose === "source" ? source : target,
+        path: args.purpose === "destination" ? target : source,
         purpose: args.purpose,
       };
     } else if (command === "backend_request") {

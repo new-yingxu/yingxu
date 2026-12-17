@@ -81,6 +81,32 @@ fn real_copy_sha256_raw_video_and_sidecar_preserve_source() {
     assert_eq!(f.engine.search("", "all", "all").unwrap().len(), 3);
 }
 #[test]
+fn selected_file_is_the_only_file_copied_and_verified() {
+    for chosen in ["chosen.HEIC", "install.sh", "Makefile", "archive.zip"] {
+        let f = Fixture::new(1);
+        f.file(chosen, b"selected file");
+        f.file("neighbor.jpg", b"other photo");
+        let mut request = f.request();
+        request.source = f.source.join(chosen);
+
+        let scan = fsops::backup_scan_report(&request.source).unwrap();
+        assert_eq!(scan.files.len(), 1);
+        let plan = f.engine.preview(request).unwrap();
+        assert_eq!(plan.files[0].relative, PathBuf::from(chosen));
+        f.engine.start(&plan.id, true, &id()).unwrap();
+        let done = f.run();
+        assert_eq!(done.state, "success");
+        assert_eq!(done.targets[0].verified, 1);
+        assert_eq!(
+            fs::read(f.targets[0].join(chosen)).unwrap(),
+            b"selected file"
+        );
+        assert!(!f.targets[0].join("neighbor.jpg").exists());
+        assert_eq!(fs::read(f.source.join(chosen)).unwrap(), b"selected file");
+    }
+}
+
+#[test]
 fn conflicts_skip_same_and_number_different_without_overwrite() {
     let f = Fixture::new(1);
     f.file("same.jpg", b"same");

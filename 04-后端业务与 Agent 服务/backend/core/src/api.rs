@@ -173,11 +173,11 @@ impl Engine {
             }
             "backup.scan" => {
                 let a: Source = decode(p)?;
-                let source = crate::fsops::local_directory(&a.source)?;
+                let source = crate::fsops::backup_source(&a.source)?;
                 if self.store.root.starts_with(&source) || source.starts_with(&self.store.root) {
                     return Err(CoreError::new("APP_DATA_OVERLAP", "不能扫描应用数据目录"));
                 }
-                value(crate::fsops::scan(&source)?)
+                value(crate::fsops::backup_scan_report(&source)?.files)
             }
             "backup.preview" => {
                 let mut r: PlanRequest = decode(p)?;

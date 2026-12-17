@@ -143,6 +143,47 @@ pub fn local_directory(path: &Path) -> CoreResult<PathBuf> {
     }
     Ok(canonical)
 }
+/// 校验备份来源。单个文件仅授权该文件，父目录仅作为安全读取的锚点。
+pub fn backup_source(path: &Path) -> CoreResult<PathBuf> {
+    if !path.is_file() {
+        return local_directory(path);
+    }
+    let name = path
+        .file_name()
+        .ok_or_else(|| CoreError::new("INVALID_SOURCE", "请选择文件或目录"))?;
+    let parent = local_directory(
+        path.parent()
+            .ok_or_else(|| CoreError::new("INVALID_SOURCE", "文件缺少父目录"))?,
+    )?;
+    SafeDir::open(&parent)?.read(Path::new(name))?;
+    Ok(parent.join(name))
+}
+
+/// 备份预检和扫描共用相同范围，选中单个文件时不枚举其同目录文件。
+pub fn backup_scan_report(source: &Path) -> CoreResult<ScanReport> {
+    if source.is_dir() {
+        return scan_report(source);
+    }
+    let name = Path::new(
+        source
+            .file_name()
+            .ok_or_else(|| CoreError::new("INVALID_SOURCE", "文件缺少名称"))?,
+    );
+    let parent = source
+        .parent()
+        .ok_or_else(|| CoreError::new("INVALID_SOURCE", "文件缺少父目录"))?;
+    let file = SafeDir::open(parent)?.read(name)?;
+    Ok(ScanReport {
+        files: vec![ScannedFile {
+            kind: kind(name),
+            relative: name.to_path_buf(),
+            fingerprint: fingerprint(&file.metadata()?),
+            expected_sha256: None,
+        }],
+        skipped: vec![],
+    })
+}
+
 pub fn kind(path: &Path) -> String {
     let ext = path
         .extension()

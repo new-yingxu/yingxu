@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import ScanSummary from "./components/ScanSummary.vue";
 import NetdiskPanel from "./components/NetdiskPanel.vue";
 import ModelConsent from "./components/ModelConsent.vue";
@@ -36,7 +38,7 @@ import type {
   VolumeCard,
 } from "./api/contracts";
 import { createDesktopApi } from "./api";
-import { errorText } from "./api/tauri";
+import { errorText, presetFieldLabels } from "./api/tauri";
 import { loadAgentConversations, saveAgentConversations, type AgentConversation } from "./api/agent-conversations";
 import {
   agentModelDisplayLabel,
@@ -79,7 +81,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  CircleHelp,
   Clock3,
   Cloud,
   Copy,
@@ -112,18 +113,17 @@ const props = defineProps<{
 const isTrayAgentWindow = new URLSearchParams(window.location.search).get("window") === "tray-agent";
 const pendingConfirmation = ref<Confirmation | null>(null);
 let resolveConfirmation: ((accepted: boolean) => void) | null = null;
-const api = (props.createApi || createDesktopApi)(
-  (value) =>
-    new Promise<boolean>((resolve, reject) => {
-      if (resolveConfirmation) {
-        reject(new Error("请先处理当前确认"));
-        return;
-      }
-      pendingConfirmation.value = value;
-      resolveConfirmation = resolve;
-    }),
-  async () => true,
-);
+function requestConfirmation(value: Confirmation): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    if (resolveConfirmation) {
+      reject(new Error("请先处理当前确认"));
+      return;
+    }
+    pendingConfirmation.value = value;
+    resolveConfirmation = resolve;
+  });
+}
+const api = (props.createApi || createDesktopApi)(requestConfirmation, async () => true);
 const isMock = api.mode === "mock";
 // LocalIntegration enables offline library/backup; Agent model IPC is checked independently.
 const showLocalAgentAdapterNotice = shouldShowLocalAgentAdapterNotice(api.mode, !!api.model);
@@ -163,14 +163,20 @@ const healthyReplicas = ref<{ id: string; path: string; verified: boolean }[]>(
   [],
 );
 const restorePath = ref("");
-const namingValues = reactive<Record<string, string>>({
-  date: new Date().toLocaleDateString("sv-SE"),
-  event: "手动导入",
-  device: "本机来源",
-  location: "未指定地点",
-  kind: "影像",
-  custom: "归档",
-});
+function defaultNamingValues(): Record<string, string> {
+  return {
+    date: new Date().toLocaleDateString("sv-SE"),
+    event: "手动导入",
+    device: "本机来源",
+    location: "未指定地点",
+    kind: "影像",
+    custom: "归档",
+  };
+}
+const namingDefaults = reactive(defaultNamingValues());
+const namingValues = reactive({ ...namingDefaults });
+const namingEditedFields = new Set<string>();
+const namingGeneratedFields = new Set<string>();
 let stopEvents: (() => void) | undefined;
 let polling: number | undefined;
 let pollingBusy = false;
@@ -198,7 +204,9 @@ const historyQuery = ref("");
 const presetEditorOpen = ref(false);
 const presetEditingId = ref<string | null>(null);
 const presetDraftName = ref("");
-const presetDraftPattern = ref("日期 / 事件 / 设备");
+const presetFieldChoices = Object.values(presetFieldLabels);
+const presetDraftFields = ref<string[]>([]);
+const presetDrag = ref<{ pointerId: number; index: number; original: string[] } | null>(null);
 const presetToDelete = ref<NamePreset | null>(null);
 const taskToRename = ref<ArchiveTask | null>(null);
 const taskRenameDraft = ref("");
@@ -239,10 +247,129 @@ const transferFiles = ref<MediaFile[]>([]);
 const selectedTransfer = ref<string[]>([]);
 const transferConfirmSource = ref(false);
 const transferTarget = ref(isMock ? "本机硬盘 / 老内容归档" : "");
+type NamingField = "date" | "device" | "kind" | "location" | "event";
+type NamingHints = Partial<Record<NamingField, string | null>> & { clues: string[] };
+type NamingModel = { configured: boolean; provider: "ollama" | "deepseek" | "dashscope"; model: string };
+const namingEnabled = ref(false);
+const namingBusy = ref(false);
+const namingModelChecking = ref(false);
+const namingModel = ref<NamingModel | null>(null);
+let namingRun = 0;
 const backupStep = ref(1);
-const backupSource = ref("sd-1");
+watch(() => [page.value, backupStep.value, sources.value[0]?.path] as const, async ([view, step, source], previous) => {
+  if (source !== previous?.[2]) {
+    Object.assign(namingDefaults, defaultNamingValues());
+    Object.assign(namingValues, namingDefaults);
+    namingEditedFields.clear();
+    namingGeneratedFields.clear();
+  }
+  if (view !== "backup" || step !== 3 || !source) {
+    namingRun++;
+    namingBusy.value = false;
+    namingEnabled.value = false;
+    namingModelChecking.value = false;
+    namingModel.value = null;
+    return;
+  }
+  if (!isMock) await refreshNamingModel();
+});
+
+async function refreshNamingModel() {
+  const run = namingRun;
+  namingModelChecking.value = true;
+  namingModel.value = null;
+  try {
+    const status = await invoke<NamingModel>("agent_local_status");
+    if (run === namingRun && status.configured) namingModel.value = status;
+  } catch {
+    // 没有可用模型时仍可用本地规则识别。
+  } finally {
+    if (run === namingRun) namingModelChecking.value = false;
+  }
+}
+
+function canFillNamingField(field: NamingField) {
+  return !namingEditedFields.has(field) && !namingGeneratedFields.has(field);
+}
+
+async function setNamingRecognition(enabled: boolean) {
+  if (enabled && namingBusy.value) return;
+  const run = ++namingRun;
+  namingEnabled.value = enabled;
+  if (!enabled) {
+    namingBusy.value = false;
+    return;
+  }
+  const source = sources.value[0]?.path;
+  if (!source) return;
+  namingBusy.value = true;
+  let hintCount = 0;
+  const fill = (field: NamingField, value?: string | null) => {
+    if (value && canFillNamingField(field)) {
+      namingValues[field] = value;
+      namingGeneratedFields.add(field);
+      hintCount++;
+    }
+  };
+  try {
+    const hints = await invoke<NamingHints>("backup_naming_hints", { source });
+    if (run !== namingRun) return;
+    for (const field of ["date", "device", "kind", "location", "event"] as const) fill(field, hints[field]);
+    const fields = (["location", "event"] as const).filter(canFillNamingField);
+    const model = namingModel.value;
+    // 无语义线索时不发送模型请求，让用户继续手填。
+    const clues = hints.clues.filter((value) => !/^(?:img|dsc|dji|vid|mov|pict|dcim|pxl|gopr)?[ _-]*\d[\d _-]*$/i.test(value));
+    if (model && fields.length && clues.length) {
+      if (model.provider !== "ollama") {
+        const accepted = await requestConfirmation({
+          title: "发送命名线索",
+          description: "仅发送以下名称线索，不发送文件内容、完整路径或坐标。",
+          rows: [{ label: "模型", value: model.model }, { label: "线索", value: clues.join("\n") }],
+          confirmLabel: "识别",
+        });
+        if (run !== namingRun) return;
+        if (!accepted) {
+          namingEnabled.value = false;
+          return;
+        }
+      }
+      const suggestions = await invoke<Partial<Record<"location" | "event", string>>>("backup_naming_suggest", {
+        payload: { provider: model.provider, model: model.model, fields, clues },
+      });
+      if (run !== namingRun) return;
+      for (const field of fields) fill(field, suggestions[field]);
+    }
+    say(hintCount ? "已填入识别结果。" : "没有可填的线索。");
+  } catch {
+    if (run === namingRun) {
+      namingEnabled.value = false;
+      say("识别未完成，可手动填写。");
+    }
+  } finally {
+    if (run === namingRun) namingBusy.value = false;
+  }
+}
+
+const backupSourceMenuOpen = ref(false);
+const backupTargetMenu = ref<string | null>(null);
+const chooseBackupTargetButton = ref<HTMLButtonElement | null>(null);
+const backupSourceMenuButton = ref<HTMLButtonElement | null>(null);
+const addBackupSourceButton = ref<HTMLButtonElement | null>(null);
+const backupDropHover = ref(false);
+let stopBackupDrop: (() => void) | undefined;
+let backupDropDisposed = false;
 const backupTargets = ref<string[]>(isMock ? ["local"] : []);
 const backupPreset = ref("preset-camera");
+const backupNamingFields = computed(() => {
+  const preset = presets.value.find((item) => item.id === backupPreset.value);
+  const availableFields = Object.entries(presetFieldLabels);
+  if (!preset) return availableFields;
+  return preset.pattern.split("/").flatMap((segment) => {
+    const token = segment.trim();
+    const field = availableFields.find(([key, label]) => token === key || token === label);
+    return field ? [field] : [];
+  });
+});
 const backupTask = ref<ArchiveTask | null>(null);
 const agentInput = ref("");
 const agentModelConfig = ref<ModelProviderConfig | null>(null);
@@ -274,6 +401,7 @@ const restoreAgentMessage = (message: AgentMessage): AgentMessage => ({
 });
 const activeStoredAgentConversation = agentConversations.value.find((item) => item.id === activeAgentConversationId.value);
 const agentMessages = ref<AgentMessage[]>(activeStoredAgentConversation?.messages.map(restoreAgentMessage) ?? []);
+const agentThinking = ref(false);
 const activeAgentConversation = computed(() => agentConversations.value.find((item) => item.id === activeAgentConversationId.value) ?? null);
 const agentModelValue = computed(() => agentModelSelection(agentModelConfig.value));
 const agentModelLabel = computed(() => agentModelDisplayLabel(agentModelConfig.value));
@@ -697,6 +825,16 @@ function onUnhandled(event: PromiseRejectionEvent) {
   showError(event.reason);
 }
 onMounted(async () => {
+  window.addEventListener("pointerdown", dismissBackupSourceMenu);
+  if (!isMock) {
+    void Promise.resolve()
+      .then(() => getCurrentWebview().onDragDropEvent(({ payload }) => handleBackupDrop(payload)))
+      .then((stop) => {
+        if (backupDropDisposed) stop();
+        else stopBackupDrop = stop;
+      })
+      .catch(() => {});
+  }
   window.addEventListener("yingxu-error", onAppError);
   window.addEventListener("unhandledrejection", onUnhandled);
   void currentAppVersion().then((version) => { appVersion.value = version; }).catch(() => {});
@@ -756,6 +894,9 @@ onMounted(async () => {
   }
 });
 onUnmounted(() => {
+  backupDropDisposed = true;
+  stopBackupDrop?.();
+  window.removeEventListener("pointerdown", dismissBackupSourceMenu);
   thumbnailEpoch++;
   stopEvents?.();
   if (polling) clearInterval(polling);
@@ -764,15 +905,54 @@ onUnmounted(() => {
   window.removeEventListener("unhandledrejection", onUnhandled);
   finishConfirmation(false);
 });
-async function scanSource(path?: unknown) {
+function dismissBackupSourceMenu(event: PointerEvent) {
+  if (event.target instanceof Node && !backupSourceMenuButton.value?.contains(event.target)) {
+    backupSourceMenuOpen.value = false;
+    backupTargetMenu.value = null;
+  }
+}
+async function openBackupSourceMenu() {
+  if (scanBusy.value || operationBusy.value) return;
+  backupSourceMenuOpen.value = true;
+  await nextTick();
+  backupSourceMenuButton.value?.focus();
+}
+async function removeBackupSource() {
+  if (scanBusy.value || operationBusy.value) return;
+  backupSourceMenuOpen.value = false;
+  sources.value = [];
+  backupScan.value = null;
+  backupStep.value = 1;
+  say("已移除本次复制的来源。");
+  await nextTick();
+  addBackupSourceButton.value?.focus();
+}
+function handleBackupDrop(event: DragDropEvent) {
+  const bounds = page.value === "backup" && backupStep.value === 1
+    ? addBackupSourceButton.value?.getBoundingClientRect()
+    : undefined;
+  // macOS 的 Wry 拖放坐标使用窗口点，其他平台需换算物理像素。
+  const ratio = /Macintosh/.test(navigator.userAgent) ? 1 : window.devicePixelRatio || 1;
+  const inside = event.type !== "leave" && bounds && !scanBusy.value && !operationBusy.value
+    && event.position.x / ratio >= bounds.left && event.position.x / ratio <= bounds.right
+    && event.position.y / ratio >= bounds.top && event.position.y / ratio <= bounds.bottom;
+  backupDropHover.value = Boolean(inside && event.type !== "drop");
+  if (!inside || event.type !== "drop") return;
+  if (event.paths.length !== 1 || !event.paths[0]) {
+    say("请一次拖入一个文件或文件夹。");
+    return;
+  }
+  void scanSource(event.paths[0], true);
+}
+async function scanSource(path?: string, fromDrop = false) {
+  if (scanBusy.value || operationBusy.value) return;
+  backupSourceMenuOpen.value = false;
   scanBusy.value = true;
   try {
-    // 事件处理器直接绑定 @click="scanSource" 时首参是 MouseEvent，仅接受字符串路径
-    const provided = typeof path === "string" && path.trim() ? path.trim() : undefined;
+    const provided = fromDrop ? await invoke<string>("accept_backup_drop", { path }) : path;
     const scanned = await api.backup.scan(provided);
     sources.value = scanned.sources;
     backupScan.value = scanned.scanReport || null;
-    backupSource.value = sources.value[0]?.path || "";
     say(
       isMock
         ? "扫描完成（演示数据）。"
@@ -830,6 +1010,19 @@ async function saveCardLabel() {
 }
 function volumeSummary(card: VolumeCard) {
   return `${formatBytes(card.totalBytes)} · 可用 ${formatBytes(card.availableBytes)} · ${card.fileSystem || "未知格式"}`;
+}
+async function openBackupTargetMenu(target: string) {
+  if (operationBusy.value) return;
+  backupTargetMenu.value = target;
+  await nextTick();
+  backupSourceMenuButton.value?.focus();
+}
+async function removeBackupTarget(target: string) {
+  if (operationBusy.value) return;
+  backupTargetMenu.value = null;
+  backupTargets.value = backupTargets.value.filter((path) => path !== target);
+  await nextTick();
+  chooseBackupTargetButton.value?.focus();
 }
 async function chooseBackupDestination() {
   if (api.local)
@@ -1067,12 +1260,18 @@ async function askAgent() {
     }
     agentMessages.value.push({ role: "user", text });
     agentInput.value = "";
+    agentThinking.value = true;
     scrollAgentToLatest();
-    await modelConsentRef.value.submit(text);
+    try {
+      await modelConsentRef.value.submit(text);
+    } finally {
+      agentThinking.value = false;
+    }
     return;
   }
   agentMessages.value.push({ role: "user", text });
   agentInput.value = "";
+  agentThinking.value = true;
   scrollAgentToLatest();
   try {
     const reply = await api.agent.ask(text);
@@ -1087,6 +1286,8 @@ async function askAgent() {
     scrollAgentToLatest();
   } catch (error) {
     showError(error);
+  } finally {
+    agentThinking.value = false;
   }
 }
 
@@ -1278,21 +1479,63 @@ async function updateSetting<K extends keyof AppSettings>(
 async function createPreset() {
   presetEditingId.value = null;
   presetDraftName.value = "";
-  presetDraftPattern.value = "日期 / 事件 / 设备";
+  presetDraftFields.value = [presetFieldLabels.date, presetFieldLabels.event, presetFieldLabels.device];
   presetEditorOpen.value = true;
 }
 function editPreset(preset: NamePreset) {
   presetEditingId.value = preset.id;
   presetDraftName.value = preset.name.trim() === "新建预设" ? "" : preset.name;
-  presetDraftPattern.value = preset.pattern;
+  presetDraftFields.value = preset.pattern.split("/").map((field) => field.trim()).filter(Boolean);
   presetEditorOpen.value = true;
+}
+function movePresetField(index: number, target: number) {
+  const fields = [...presetDraftFields.value];
+  if (target < 0 || target >= fields.length || target === index) return;
+  const [field] = fields.splice(index, 1);
+  fields.splice(target, 0, field);
+  presetDraftFields.value = fields;
+}
+function startPresetDrag(event: PointerEvent, index: number) {
+  if (event.button !== 0 || presetDrag.value || presetDraftFields.value.length < 2) return;
+  const list = (event.currentTarget as HTMLElement).closest("ol");
+  if (!list) return;
+  list.setPointerCapture(event.pointerId);
+  presetDrag.value = { pointerId: event.pointerId, index, original: [...presetDraftFields.value] };
+}
+function updatePresetDrag(event: PointerEvent) {
+  const drag = presetDrag.value;
+  if (!drag || drag.pointerId !== event.pointerId) return;
+  const rows = Array.from((event.currentTarget as HTMLElement).children);
+  const target = rows.reduce((index, row, rowIndex) => {
+    const bounds = row.getBoundingClientRect();
+    const midpoint = bounds.top + bounds.height / 2;
+    if (rowIndex < drag.index && event.clientY < midpoint) return Math.min(index, rowIndex);
+    if (rowIndex > drag.index && event.clientY > midpoint) return rowIndex;
+    return index;
+  }, drag.index);
+  movePresetField(drag.index, target);
+  drag.index = target;
+}
+function finishPresetDrag(event: PointerEvent) {
+  const drag = presetDrag.value;
+  if (!drag || drag.pointerId !== event.pointerId) return;
+  if (event.type !== "pointerup") presetDraftFields.value = drag.original;
+  presetDrag.value = null;
+}
+async function movePresetFieldByKey(event: KeyboardEvent, index: number, direction: -1 | 1) {
+  const list = (event.currentTarget as HTMLElement).closest("ol");
+  const target = index + direction;
+  if (presetDrag.value || !list || target < 0 || target >= presetDraftFields.value.length) return;
+  movePresetField(index, target);
+  await nextTick();
+  list.children[target]?.querySelector<HTMLElement>(".preset-field-grip")?.focus();
 }
 async function savePreset() {
   await runAction(async () => {
     const name = presetDraftName.value.trim();
-    const pattern = presetDraftPattern.value.trim();
+    const pattern = presetDraftFields.value.join(" / ");
     if (!name || !pattern) {
-      say("请填写预设名称和命名规则。");
+      say("请填写预设名称并选择命名字段。");
       return;
     }
     if (presets.value.some((preset) => preset.id !== presetEditingId.value && preset.name.trim() === name)) {
@@ -1325,6 +1568,9 @@ async function confirmRemovePreset() {
   await runAction(async () => {
     await api.presets.remove(item.id);
     presets.value = presets.value.filter((preset) => preset.id !== item.id);
+    if (backupPreset.value === item.id) {
+      backupPreset.value = (presets.value.find((preset) => preset.isDefault) ?? presets.value[0])?.id ?? "";
+    }
     presetToDelete.value = null;
     say("预设已删除。");
   });
@@ -1475,8 +1721,7 @@ function baiduTaskStateLabel(state: string) {
       <div class="brand-row">
         <img class="brand-mark-img" src="/yingxu-app-icon.png" alt="影序应用图标" />
         <div>
-          <b>影序 <small>YINGXU</small></b
-          ><span>智能影像管理</span>
+          <b>影序</b>
         </div>
       </div>
       <nav class="side-nav">
@@ -1513,10 +1758,7 @@ function baiduTaskStateLabel(state: string) {
         <button class="workspace-switch">
           <span class="workspace-avatar">{{ displayName.slice(0, 1) }}</span
           ><span
-            ><b>{{ displayName }} 的空间</b
-            ><small>{{
-              isMock ? "本机设备 · Mac Studio" : "本机设备"
-            }}</small></span
+            ><b>{{ displayName }} 的空间</b></span
           ><ChevronDown :size="14" />
         </button>
       </div>
@@ -1624,16 +1866,14 @@ function baiduTaskStateLabel(state: string) {
           <div v-if="notice" class="toast inline-toast">{{ notice }}</div>
           <template v-if="page === 'home' && !isMock"
             ><PageHeading
-              eyebrow="本机工作区"
               title="工作台"
-              :description="props.testTransport || hostStatus"
+              :description="props.testTransport"
             />
             <section class="panel native-home-summary">
               <div class="native-home-cluster">
                 <div class="native-overview-heading">
                   <div>
                     <h3>本地资料概况</h3>
-                    <p>索引和任务数据保存在这台电脑</p>
                   </div>
                   <span :class="['state-pill', hostStatus.includes('已连接') ? 'success' : 'queued']"><i :class="['status-dot', hostStatus.includes('已连接') ? 'online' : 'running']"></i> {{ hostStatus.includes('已连接') ? '本地服务已连接' : hostStatus }}</span>
                 </div>
@@ -1654,7 +1894,6 @@ function baiduTaskStateLabel(state: string) {
                 <div class="panel-heading">
                   <div>
                     <h3>最近本地任务</h3>
-                    <p>查看任务进度、结果和逐个目的地状态</p>
                   </div>
                   <button class="text-button" @click="setPage('history')">全部记录 <ArrowRight :size="14" /></button>
                 </div>
@@ -1679,13 +1918,13 @@ function baiduTaskStateLabel(state: string) {
                 </div>
                 <div v-else class="native-home-empty">
                   <span class="task-icon"><Archive :size="16" /></span>
-                  <span><b>尚无本地任务</b><small>选择“开始本地备份”创建第一项任务</small></span>
+                  <span><b>尚无本地任务</b></span>
                   <button class="text-button" @click="setPage('backup')">开始备份 <ArrowRight :size="13" /></button>
                 </div>
               </div>
               <div class="panel quick-panel native-home-quick">
                 <div class="panel-heading native-baidu-heading">
-                  <div><h3>百度网盘</h3><p>授权状态与上传任务</p></div>
+                  <div><h3>百度网盘</h3></div>
                   <span :class="['state-pill', dashboardBaiduStatus.tone]">{{ dashboardBaiduStatus.label }}</span>
                 </div>
                 <p class="native-baidu-detail">{{ dashboardBaiduStatus.detail }}</p>
@@ -1707,17 +1946,12 @@ function baiduTaskStateLabel(state: string) {
                   <button class="primary-button compact" :disabled="!canUseBaidu || !dashboardBaiduProvider?.authorized || !dashboardBaiduProvider.realUploadAvailable" @click="setPage('library')">选择素材上传</button>
                 </div>
               </div>
-            </section>
-            <div class="notice-card native-home-safety">
-              <ShieldCheck :size="17" />
-              <div><b>本地安全状态</b><span>原始素材保留在来源设备；备份副本经校验后记录到本机数据库。</span></div>
-            </div></template
+            </section></template
           ><template v-else-if="page === 'home'">
             <header class="welcome-row">
               <div>
                 <span class="eyebrow">桌面工作空间 · 演示模式</span>
                 <h1>早上好，{{ displayName }} <span>☀</span></h1>
-                <p>今天也为你的每一份作品，留好安全副本。</p>
               </div>
               <button
                 class="primary-button"
@@ -1737,9 +1971,6 @@ function baiduTaskStateLabel(state: string) {
                   {{ tasks[0]?.progress || 0 }}%</span
                 >
                 <h2>{{ tasks[0]?.name || "欢迎开始你的第一次归档" }}</h2>
-                <p>
-                  原片保留在来源设备；任务进度、校验状态和目标结果可随时查看。
-                </p>
                 <div class="progress-line">
                   <i :style="{ width: `${tasks[0]?.progress || 0}%` }"></i>
                 </div>
@@ -1787,7 +2018,6 @@ function baiduTaskStateLabel(state: string) {
                 <div class="panel-heading">
                   <div>
                     <h3>最近归档</h3>
-                    <p>查看任务状态与逐个目的地结果</p>
                   </div>
                   <button class="text-button" @click="setPage('history')">
                     全部记录 <ArrowRight :size="14" />
@@ -1825,21 +2055,20 @@ function baiduTaskStateLabel(state: string) {
                 <div class="panel-heading">
                   <div>
                     <h3>继续处理</h3>
-                    <p>常用影像工作流</p>
                   </div>
                   <WandSparkles :size="17" />
                 </div>
                 <button class="quick-action" @click="setPage('transfer')">
                   <Folder :size="17" /><span
-                    ><b>转移老内容</b><small>校验后确认移除来源</small></span
+                    ><b>转移老内容</b></span
                   ><ArrowRight :size="14" /></button
                 ><button class="quick-action" @click="setPage('health')">
                   <ShieldCheck :size="17" /><span
-                    ><b>备份健康审计</b><small>检查副本完整性</small></span
+                    ><b>备份健康审计</b></span
                   ><ArrowRight :size="14" /></button
                 ><button class="quick-action" @click="setPage('agent')">
                   <Sparkles :size="17" /><span
-                    ><b>询问 Agent</b><small>检索素材与任务</small></span
+                    ><b>询问 Agent</b></span
                   ><ArrowRight :size="14" />
                 </button>
               </div>
@@ -1859,14 +2088,7 @@ function baiduTaskStateLabel(state: string) {
           </template>
 
           <template v-else-if="page === 'backup'">
-            <PageHeading
-              eyebrow="安全导入"
-              title="复制新内容"
-              description="检测来源、预检目的地并预览命名；只有你确认后才开始备份。"
-            />
-            <p v-if="!isMock" class="integration-banner">
-              真实文件模式：扫描只读，后端预检后再次确认才写入。
-            </p>
+            <PageHeading title="复制新内容" />
             <div class="stepper">
               <button
                 v-for="(label, index) in [
@@ -1887,20 +2109,29 @@ function baiduTaskStateLabel(state: string) {
                 >{{ label }}
               </button>
             </div>
-            <section class="panel flow-panel">
+            <section
+              class="panel flow-panel"
+              :class="{
+                'backup-selection-panel': backupStep <= 2,
+                'backup-naming-panel': backupStep === 3,
+              }"
+            >
               <template v-if="backupStep === 1"
                 ><div class="panel-heading">
-                  <div>
-                    <h3>选择来源设备</h3>
-                  </div>
-                  <button
-                    class="secondary-button"
-                    @click="scanSource"
-                    :disabled="scanBusy"
-                  >
-                    {{ scanBusy ? "扫描中…" : "重新扫描来源" }}
-                  </button>
+                  <h3>选择来源</h3>
                 </div>
+                <button
+                  ref="addBackupSourceButton"
+                  type="button"
+                  class="backup-drop-zone"
+                  :class="{ 'is-dragging': backupDropHover }"
+                  :disabled="scanBusy || operationBusy"
+                  @click="scanSource()"
+                >
+                  <Folder :size="26" aria-hidden="true" />
+                  <strong>{{ scanBusy ? "扫描中…" : "添加文件" }}</strong>
+                  <span v-if="!scanBusy">点击选择，或拖入一个文件或文件夹</span>
+                </button>
                 <div v-if="detectedCards.length" class="card-detect-list">
                   <div
                     v-for="card in detectedCards"
@@ -1931,75 +2162,92 @@ function baiduTaskStateLabel(state: string) {
                     </div>
                   </div>
                 </div>
-                <div v-if="sources.length" class="source-card">
-                  <HardDrive :size="22" />
-                  <div>
-                    <b>{{ sources[0].name }} · 已连接</b
-                    ><span
-                      >{{ sources[0].path }} ·
-                      {{ sources[0].files.toLocaleString() }} 个文件 ·
-                      {{ sources[0].size }}</span
-                    >
-                  </div>
-                  <CheckCircle2 :size="18" />
-                </div>
-                <div v-else class="empty-state">
-                  <HardDrive :size="28" /><b>尚未扫描来源</b
-                  ><span>插入存储卡后会自动识别；也可手动选择来源目录开始预检。</span
-                  ><button
-                    class="primary-button"
-                    @click="scanSource"
-                    :disabled="scanBusy"
+                <div v-if="sources.length" class="backup-selection-slot">
+                  <div
+                    class="source-card backup-source-card"
+                    @contextmenu.prevent="openBackupSourceMenu"
+                    @keydown.esc.stop="backupSourceMenuOpen = false"
                   >
-                    {{
-                      scanBusy
-                        ? "扫描中…"
-                        : isMock
-                          ? "开始扫描（演示）"
-                          : "选择来源并扫描"
-                    }}
-                  </button>
+                    <HardDrive :size="22" />
+                    <div>
+                      <b :title="sources[0].name">{{ sources[0].name }} · 已连接</b
+                      ><span :title="sources[0].path"
+                        >{{ sources[0].path }} ·
+                        {{ sources[0].files.toLocaleString() }} 个文件 ·
+                        {{ sources[0].size }}</span
+                      >
+                    </div>
+                    <CheckCircle2 :size="18" class="backup-source-ready" aria-hidden="true" />
+                    <button
+                      type="button"
+                      class="backup-source-remove"
+                      title="移除来源"
+                      aria-label="移除来源"
+                      :disabled="scanBusy || operationBusy"
+                      @click="removeBackupSource"
+                    >
+                      <X :size="18" />
+                    </button>
+                    <div v-if="backupSourceMenuOpen" class="backup-source-menu">
+                      <button
+                        ref="backupSourceMenuButton"
+                        type="button"
+                        aria-label="从本次复制中删除来源"
+                        @blur="backupSourceMenuOpen = false"
+                        @click="removeBackupSource"
+                      >删除</button>
+                    </div>
+                  </div>
                 </div>
-                <div class="scan-note">
-                  <ShieldCheck :size="16" />{{
-                    isMock
-                      ? "扫描使用演示数据。"
-                      : sources.length
-                        ? "来源已通过原生目录选择器授权，扫描不开始写入。"
-                        : "请先通过原生目录选择器选择来源；扫描不开始写入。"
-                  }}
-                </div></template
+              </template
               >
               <template v-else-if="backupStep === 2"
                 ><div class="panel-heading">
-                  <div>
-                    <h3>选择备份目的地</h3>
-                    <p>
-                      备份目标为本地磁盘；百度上传在资料库单独排队。不支持 NAS/局域网目录。
-                    </p>
-                  </div>
+                  <h3>选择备份目的地</h3>
                 </div>
-                <div v-if="!isMock" class="option-list">
+                <template v-if="!isMock">
                   <button
-                    class="secondary-button"
+                    type="button"
+                    class="backup-drop-zone"
+                    ref="chooseBackupTargetButton"
                     @click="chooseBackupDestination"
                   >
-                    选择本地备份目录</button
-                  ><label
-                    v-for="target in backupTargets"
-                    :key="target"
-                    class="option-row"
-                    ><input
-                      type="checkbox"
-                      checked
-                      @change="
-                        backupTargets = backupTargets.filter(
-                          (t) => t !== target,
-                        )
-                      "
-                    /><span>{{ target }}</span></label
-                  >
-                </div>
+                    <Folder :size="26" aria-hidden="true" />
+                    <strong>选择本地目录</strong>
+                  </button>
+                  <div v-if="backupTargets.length" class="backup-selection-slot backup-target-list option-list">
+                    <div
+                      v-for="target in backupTargets"
+                      :key="target"
+                      class="source-card backup-source-card"
+                      @contextmenu.prevent="openBackupTargetMenu(target)"
+                      @keydown.esc.stop="backupTargetMenu = null"
+                    >
+                      <HardDrive :size="22" aria-hidden="true" />
+                      <div><b :title="target">{{ target }}</b></div>
+                      <CheckCircle2 :size="18" class="backup-source-ready" aria-hidden="true" />
+                      <button
+                        type="button"
+                        class="backup-source-remove"
+                        title="移除目的地"
+                        aria-label="移除目的地"
+                        :disabled="operationBusy"
+                        @click="removeBackupTarget(target)"
+                      >
+                        <X :size="18" />
+                      </button>
+                      <div v-if="backupTargetMenu === target" class="backup-source-menu backup-target-menu">
+                        <button
+                          :ref="(element) => { backupSourceMenuButton = element as HTMLButtonElement | null }"
+                          type="button"
+                          aria-label="从本次复制中删除目的地"
+                          @blur="backupTargetMenu = null"
+                          @click="removeBackupTarget(target)"
+                        >删除</button>
+                      </div>
+                    </div>
+                  </div>
+                </template>
                 <div v-else class="option-list">
                   <label
                     v-for="item in [
@@ -2029,48 +2277,46 @@ function baiduTaskStateLabel(state: string) {
                     }}</span></label
                   >
                 </div>
-                <div class="scan-note">
-                  {{
-                    isMock
-                      ? "当前为演示目标。"
-                      : "实际空闲空间在预检确认时读取；网盘上传使用独立队列，不能作为本地路径。"
-                  }}
-                </div></template
+              </template
               >
-              <template v-else-if="backupStep === 3"
-                ><div class="panel-heading">
-                  <div>
-                    <h3>命名规则与目录预览</h3>
-                    <p>可应用导入预设，并在执行前检查层级名称。</p>
-                  </div>
+              <template v-else-if="backupStep === 3">
+                <div class="panel-heading">
+                  <h3>命名规则</h3>
                   <button class="text-button" @click="setPage('presets')">
                     管理预设 <ArrowRight :size="13" />
                   </button>
                 </div>
-                <label class="field-label">导入预设</label
-                ><select v-model="backupPreset" class="select-field">
-                  <option
-                    v-for="(preset, index) in presets"
-                    :key="preset.id"
-                    :value="preset.id"
-                  >
-                    {{ presetDisplayName(preset, index) }} · {{ preset.pattern }}
-                  </option>
-                </select>
-                <div v-if="!isMock" class="two-column-fields">
+                <div class="backup-naming-tools">
+                  <label class="backup-naming-preset">
+                    <span class="field-label">导入预设</span>
+                    <select v-model="backupPreset" class="select-field">
+                      <option v-for="(preset, index) in presets" :key="preset.id" :value="preset.id">
+                        {{ presetDisplayName(preset, index) }} · {{ preset.pattern }}
+                      </option>
+                    </select>
+                  </label>
+                  <label v-if="!isMock" class="backup-naming-recognition">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      :checked="namingEnabled"
+                      :disabled="namingModelChecking"
+                      @change="setNamingRecognition(($event.target as HTMLInputElement).checked)"
+                    />
+                    <span>
+                      <strong>自动识别</strong>
+                      <small>{{ namingBusy ? "识别中…" : namingModelChecking ? "检测模型…" : namingModel?.model || "仅本地规则" }}</small>
+                    </span>
+                  </label>
+                </div>
+                <div v-if="!isMock" class="two-column-fields backup-naming-fields">
                   <label
-                    v-for="(label, key) in {
-                      date: '日期',
-                      event: '事件',
-                      device: '设备目录名称',
-                      location: '地点目录名称',
-                      kind: '类型',
-                      custom: '自定义文本',
-                    }"
-                    :key="key"
-                    ><span>{{ label }}</span
-                    ><input v-model="namingValues[key]"
-                  /></label>
+                    v-for="([key, label], index) in backupNamingFields"
+                    :key="`${key}-${index}`"
+                  >
+                    <span>{{ label }}</span>
+                    <input v-model="namingValues[key]" @input="namingEditedFields.add(key)" />
+                  </label>
                 </div>
                 <div v-else class="rule-chips">
                   <span>拍摄日期</span><ChevronRight :size="13" /><span
@@ -2087,18 +2333,14 @@ function baiduTaskStateLabel(state: string) {
                     <Plus :size="13" />编辑规则
                   </button>
                 </div>
-                <div class="path-preview">
-                  <Folder :size="15" />{{
-                    isMock
-                      ? "摄影归档 / 2025 / 04-21_海边日落 / Sony_A7_IV"
-                      : "最终命名目录将在后端预检确认框显示"
-                  }}
+                <div v-if="isMock" class="path-preview">
+                  <Folder :size="15" />摄影归档 / 2025 / 04-21_海边日落 / Sony_A7_IV
                 </div>
                 <label class="check-row"
                   ><input
                     v-model="settings.verify"
                     type="checkbox"
-                  />完成复制后执行 SHA-256 完整性校验</label
+                  />复制后校验完整性（SHA-256）</label
                 ></template
               >
               <template v-else
@@ -2109,7 +2351,7 @@ function baiduTaskStateLabel(state: string) {
                       {{
                         isMock
                           ? "确认后启动演示任务。"
-                          : "下一步展示后端实际预检结果，再次确认后开始真实写入。"
+                          : "预检后确认复制。"
                       }}
                     </p>
                   </div>
@@ -2156,13 +2398,8 @@ function baiduTaskStateLabel(state: string) {
                     </dd>
                   </div>
                 </dl>
-                <div class="consent-box">
-                  <ShieldCheck :size="18" /><span
-                    >普通备份只复制；同名不覆盖。网盘上传必须等本地副本校验后执行。</span
-                  >
-                </div></template
-              >
-              <div class="panel-actions">
+              </template>
+              <div v-if="backupStep > 1 || sources.length" class="panel-actions">
                 <button
                   class="secondary-button"
                   v-if="backupStep > 1"
@@ -2173,15 +2410,10 @@ function baiduTaskStateLabel(state: string) {
                 ><button
                   v-if="backupStep < 4"
                   class="primary-button"
-                  @click="
-                    backupStep === 1 && !sources.length
-                      ? scanSource()
-                      : backupStep++
-                  "
+                  :disabled="scanBusy || operationBusy || (backupStep === 2 && !backupTargets.length)"
+                  @click="backupStep++"
                 >
-                  {{
-                    backupStep === 1 && !sources.length ? "先扫描来源" : "继续"
-                  }}
+                  继续
                   <ArrowRight :size="15" /></button
                 ><button
                   v-else
@@ -2199,9 +2431,8 @@ function baiduTaskStateLabel(state: string) {
 
           <template v-else-if="page === 'transfer'">
             <PageHeading
-              eyebrow="安全迁移"
               title="转移老内容"
-              description="来源先只读扫描；目标副本通过校验并经你再次确认后，才会移除来源。"
+
             />
             <section class="panel flow-panel">
               <div class="two-column-fields transfer-path-fields">
@@ -2288,9 +2519,8 @@ function baiduTaskStateLabel(state: string) {
 
           <template v-else-if="page === 'library'">
             <PageHeading
-              :eyebrow="isMock ? '本机素材 · 演示索引' : '本机素材 · 只读索引'"
               title="影像资料库"
-              description="按名称、日期、设备、地点、类型和质量标签检索素材。"
+
               ><button
                 v-if="!isMock"
                 class="primary-button"
@@ -2425,9 +2655,8 @@ function baiduTaskStateLabel(state: string) {
 
           <template v-else-if="page === 'history'">
             <PageHeading
-              eyebrow="可追溯记录"
               title="归档记录"
-              description="查看任务状态、逐个目标结果、失败原因和恢复步骤。"
+
             />
             <section class="panel">
               <div class="filter-toolbar">
@@ -2506,13 +2735,8 @@ function baiduTaskStateLabel(state: string) {
 
           <template v-else-if="page === 'task'">
             <PageHeading
-              :eyebrow="`任务 ID · ${selectedTask?.id || '—'}`"
+              :eyebrow="selectedTask?.id"
               title="任务详情与报告"
-              :description="
-                isMock
-                  ? '演示任务结果'
-                  : '本机真实任务阶段和逐目的地结果；排队不代表完成'
-              "
               ><button class="secondary-button" @click="setPage('history')">
                 <Archive :size="15" />返回归档记录
               </button></PageHeading
@@ -2647,15 +2871,7 @@ function baiduTaskStateLabel(state: string) {
               </div>
               <aside class="panel report-panel">
                 <h3>报告摘要</h3>
-                <p>
-                  任务
-                  ID、版本、来源/目标、文件数、容量、速度、校验、跳过和失败原因。
-                </p>
                 <dl class="summary-list">
-                  <div>
-                    <dt>版本</dt>
-                    <dd>V2 本地联调草稿</dd>
-                  </div>
                   <div>
                     <dt>完整性</dt>
                     <dd>
@@ -2686,9 +2902,8 @@ function baiduTaskStateLabel(state: string) {
               当前桌面环境未接入本机 Agent 模型适配器，Agent 对话不可用。
             </p>
             <PageHeading
-              eyebrow="受限工具 · 操作需确认"
               title="Agent 助手"
-              description="查找和预览可直接进行；改名、移动、上传、清理等操作先列出对象与目标。"
+
             ><button class="secondary-button agent-settings-trigger" type="button" aria-label="Agent 设置" title="Agent 设置" @click="agentSettingsOpen = true"><Settings2 :size="15" />设置</button></PageHeading>
             <section class="agent-layout">
               <aside class="panel agent-aside">
@@ -2709,9 +2924,6 @@ function baiduTaskStateLabel(state: string) {
                     <button class="conversation-delete" type="button" :disabled="conversation.id === activeAgentConversationId && modelConsentRef?.isBusy()" :aria-label="`删除对话：${conversation.title}`" title="删除对话" @click="deleteAgentConversation(conversation.id)">删除</button>
                   </div>
                   <p v-if="!agentConversations.length" class="agent-conversation-empty">暂无对话，点击“新建对话”开始。</p>
-                </div>
-                <div class="safety-callout">
-                  <ShieldCheck :size="16" />所有有副作用的操作都需你确认。
                 </div>
               </aside>
               <div class="panel chat-panel">
@@ -2765,12 +2977,21 @@ function baiduTaskStateLabel(state: string) {
                       </div>
                     </div>
                   </div>
+                  <div v-if="agentThinking" class="message-row assistant typing-row" role="status" aria-live="polite">
+                    <span class="agent-mini">✦</span>
+                    <div class="message-content typing-content">
+                      <p>
+                        <span class="typing-label">正在思考</span>
+                        <span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                      </p>
+                    </div>
+                  </div>
                 </div>
                 <p v-if="activeAgentConversation?.unresolved" role="status" class="safety-callout">
-                  这段对话含未确认的旧轮次，只读保留记录；系统不会恢复或重发上一轮。请新建独立对话继续。
+                  此对话已转为只读。请新建对话继续。
                 </p>
                 <p v-else-if="agentHasArchivedUnresolvedTurn" role="status" class="safety-callout">
-                  上一轮结果未确认，原记录仍保留在本机；当前是独立新对话。系统不会恢复或重发上一轮。
+                  上一轮尚未确认，原记录已保留。
                 </p>
                 <ModelConsent :key="agentConversationKey" ref="modelConsentRef" :service="api.model" :conversation-id="activeAgentConversationId" :query="agentInput" :hide-status="true" :auto-confirm="true" @reply="appendModelReply" @unavailable="say" />
                 <form class="composer" @submit.prevent="askAgent">
@@ -2829,7 +3050,7 @@ function baiduTaskStateLabel(state: string) {
             <div v-if="agentNewConversationReview" class="modal-backdrop" @keydown.esc="agentNewConversationReview = false">
               <section role="alertdialog" aria-modal="true" aria-labelledby="new-agent-conversation-title" class="confirm-modal integration-confirm">
                 <h2 id="new-agent-conversation-title">新建独立对话</h2>
-                <p>上一轮结果未确认，可能已经运行过本机模型或只读检索。旧轮次记录会保留；新对话会使用新的会话和轮次编号，不会恢复、重发或删除旧轮次。发送新查询仍需单独确认。</p>
+                <p>上一轮尚未确认。新对话会保留原记录。</p>
                 <div class="modal-actions">
                   <button class="secondary-button" @click="agentNewConversationReview = false">保留当前状态</button>
                   <button class="primary-button" @click="confirmNewAgentConversation">保留旧记录并新建对话</button>
@@ -2840,9 +3061,8 @@ function baiduTaskStateLabel(state: string) {
 
           <template v-else-if="page === 'presets'">
             <PageHeading
-              eyebrow="重复使用的导入策略"
               title="导入预设"
-              description="保存命名规则、目的地组合和质量筛选策略；每次任务仍需预览确认。"
+
               ><button class="primary-button" @click="createPreset">
                 <Plus :size="15" />新建预设
               </button></PageHeading
@@ -2888,28 +3108,17 @@ function baiduTaskStateLabel(state: string) {
               </article>
               <article class="panel preset-create">
                 <b>新建导入预设</b>
-                <p>先填写名称与命名规则，再保存到本机预设列表。</p>
                 <button class="secondary-button" @click="createPreset">
                   <Plus :size="14" />配置预设
                 </button>
               </article>
             </section>
-            <section class="panel notice-card">
-              <ShieldCheck :size="17" />
-              <div>
-                <b>应用前检查</b
-                ><span
-                  >目标、命名层级和筛选规则会显示在备份摘要；预设不会绕过确认步骤。</span
-                >
-              </div>
-            </section>
           </template>
 
           <template v-else-if="page === 'health'">
             <PageHeading
-              eyebrow="可恢复的数据检查"
               title="恢复与健康审计"
-              description="检查已备份副本可用性，并从通过校验的副本恢复到新位置。"
+
               ><button class="primary-button" @click="runAudit">
                 <Activity :size="15" />{{
                   isMock ? "运行健康审计（演示）" : "运行本地健康审计"
@@ -2971,7 +3180,6 @@ function baiduTaskStateLabel(state: string) {
             </section>
             <section v-if="isMock" class="panel restore-panel">
               <h3>恢复文件</h3>
-              <p>选择健康副本与另存位置；默认不覆盖已有文件。</p>
               <div class="two-column-fields">
                 <label
                   ><span>恢复来源</span
@@ -2995,9 +3203,6 @@ function baiduTaskStateLabel(state: string) {
             </section>
             <section v-else class="panel restore-panel">
               <h3>从已校验副本恢复</h3>
-              <p>
-                先运行审计，再选择健康副本。输出目录通过原生选择器确定，并在写入前确认。
-              </p>
               <label class="field-label">健康副本</label
               ><div class="restore-controls"><select v-model="restorePath" class="select-field">
                 <option
@@ -3019,22 +3224,14 @@ function baiduTaskStateLabel(state: string) {
 
           <template v-else-if="page === 'delivery'">
             <PageHeading
-              eyebrow="原片保持不变"
               title="客户交付包"
-              description="将选中素材副本写入独立目录，可附联系表、清单与 SHA-256 校验文件。"
+
             />
             <section class="delivery-layout">
               <div class="panel">
                 <div class="panel-heading">
                   <div>
                     <h3>选择交付素材</h3>
-                    <p>
-                      {{
-                        isMock
-                          ? "照片、视频与已批准的副本（演示样本）"
-                          : "仅从已校验的本地副本创建交付包"
-                      }}
-                    </p>
                   </div>
                   <span class="demo-label"
                     >{{ deliverySelection.length }} 项已选</span
@@ -3086,30 +3283,12 @@ function baiduTaskStateLabel(state: string) {
                 </button>
               </div>
             </section>
-            <section class="panel">
-              <div class="panel-heading">
-                <div>
-                  <h3>最近交付包</h3>
-                  <p>
-                    {{
-                      isMock
-                        ? "生成记录（仅演示）"
-                        : "生成结果请查看对应本地任务及报告"
-                    }}
-                  </p>
-                </div>
-              </div>
-              <p class="table-foot">
-                创建交付包后显示生成摘要、文件数和清单状态。
-              </p>
-            </section>
           </template>
 
           <template v-else-if="page === 'settings'">
             <PageHeading
-              eyebrow="桌面端配置"
               title="偏好设置"
-              description="配置外观、备份、智能整理、百度网盘和隐私偏好。"
+
               ><button class="secondary-button" @click="resetSettings">
                 恢复默认值
               </button></PageHeading
@@ -3128,11 +3307,10 @@ function baiduTaskStateLabel(state: string) {
                   <div class="panel-heading">
                     <div>
                       <h3>通用与外观</h3>
-                      <p>跨 Windows/macOS 的桌面偏好</p>
                     </div>
                   </div>
                   <label class="setting-row"
-                    ><span><b>外观主题</b><small>保持移动端语义色</small></span
+                    ><span><b>外观主题</b></span
                     ><select
                       class="select-field small-select"
                       :value="settings.theme"
@@ -3153,7 +3331,7 @@ function baiduTaskStateLabel(state: string) {
                       ><small>{{
                         isMock
                           ? "开机启动演示偏好"
-                          : "当前未生效 · 仅保存偏好；本版本尚不支持开机启动"
+                          : "暂不支持"
                       }}</small></span
                     ><input
                       type="checkbox"
@@ -3172,7 +3350,7 @@ function baiduTaskStateLabel(state: string) {
                       ><small>{{
                         isMock
                           ? "后台运行演示偏好"
-                          : "当前未启用 · 托盘/菜单栏能力尚未接入"
+                          : "暂不支持"
                       }}</small></span
                     ><input
                       type="checkbox"
@@ -3191,13 +3369,12 @@ function baiduTaskStateLabel(state: string) {
                   <div class="panel-heading">
                     <div>
                       <h3>备份、校验与冲突</h3>
-                      <p>安全默认值与 SHA-256 行为</p>
                     </div>
                   </div>
                   <label class="setting-row"
                     ><span
                       ><b>复制后校验</b
-                      ><small>可在任务摘要逐次调整</small></span
+                      ></span
                     ><input
                       type="checkbox"
                       :checked="settings.verify"
@@ -3229,7 +3406,6 @@ function baiduTaskStateLabel(state: string) {
                   <div class="panel-heading">
                     <div>
                       <h3>命名与智能整理</h3>
-                      <p>命名先预览；模型不直接执行文件操作</p>
                     </div>
                   </div>
                   <div class="setting-row naming-preset-row">
@@ -3248,7 +3424,6 @@ function baiduTaskStateLabel(state: string) {
                   <div class="panel-heading">
                     <div>
                       <h3>影像质量与相似度</h3>
-                      <p>候选只标记和隔离，不静默删除</p>
                     </div>
                   </div>
                   <label class="setting-row"
@@ -3257,7 +3432,7 @@ function baiduTaskStateLabel(state: string) {
                       ><small>{{
                         isMock
                           ? "照片/视频分别分析"
-                          : "当前手动分析可用；自动分析调度尚未接入"
+                          : "仅支持手动分析"
                       }}</small></span
                     ><input
                       type="checkbox"
@@ -3272,8 +3447,7 @@ function baiduTaskStateLabel(state: string) {
                     ><span
                       ><b>视觉相似度阈值</b
                       ><small
-                        >当前 {{ settings.similarity }}% · 不等同于 SHA-256
-                        重复</small
+                        >当前 {{ settings.similarity }}%</small
                       ></span
                     ><input
                       class="range-control"
@@ -3293,7 +3467,6 @@ function baiduTaskStateLabel(state: string) {
                   <div class="panel-heading">
                     <div>
                       <h3>百度网盘</h3>
-                      <p>授权后可上传已校验的备份副本。</p>
                     </div>
                   </div>
                   <NetdiskPanel v-if="api.netdisk" :api="api.netdisk" />
@@ -3303,14 +3476,13 @@ function baiduTaskStateLabel(state: string) {
                   <div class="panel-heading">
                     <div>
                       <h3>版本更新</h3>
-                      <p>从影序 GitHub Releases 检查桌面版更新</p>
                     </div>
                     <button class="secondary-button" :disabled="updateCheckBusy" @click="checkAppUpdates">
                       {{ updateCheckBusy ? '正在检查…' : '检查更新' }}
                     </button>
                   </div>
                   <div class="update-current-row">
-                    <span><b>当前版本</b><small>桌面端</small></span>
+                    <span><b>当前版本</b></span>
                     <code>{{ appVersion }}</code>
                   </div>
                   <p v-if="updateCheckError" class="error-note" role="alert">{{ updateCheckError }}</p>
@@ -3356,21 +3528,13 @@ function baiduTaskStateLabel(state: string) {
                   <div class="panel-heading">
                     <div>
                       <h3>隐私与安全</h3>
-                      <p>本机文件操作与外部服务授权</p>
                     </div>
                   </div>
                   <div class="consent-box">
                     <LockKeyhole :size="17" /><span
-                      >网盘上传和 Agent 的文件操作均需确认。云模型仅接收查询内容和必要的脱敏摘要。</span
+                      >上传与文件操作需确认。云模型接收查询和必要的脱敏摘要。</span
                     >
                   </div>
-                  <label class="check-row"
-                    ><input
-                      type="checkbox"
-                      checked
-                      disabled
-                    />有副作用操作逐次展示对象、目标与影响并确认</label
-                  >
                 </section>
               </div>
             </div>
@@ -3380,17 +3544,7 @@ function baiduTaskStateLabel(state: string) {
       <footer class="statusbar">
         <span
           ><i class="status-dot online"></i
-          >{{ isMock ? "浏览器演示模式" : "本机工作区" }}</span
-        ><span>{{
-          isMock
-            ? "MockDesktopApi · 不读取磁盘"
-            : "Rust / SQLite"
-        }}</span
-        ><span class="statusbar-right"
-          ><button class="statusbar-help" type="button" disabled title="帮助与反馈入口尚未接入">
-            <CircleHelp :size="13" />帮助与反馈（暂未接入）
-          </button><i></i>影序</span
-        >
+          >{{ isMock ? "浏览器演示模式" : "本机工作区" }}</span>
       </footer>
     </section>
     <div v-if="showModal === 'clear-history'" class="modal-backdrop">
@@ -3406,17 +3560,51 @@ function baiduTaskStateLabel(state: string) {
       </section>
     </div>
     <div v-if="presetEditorOpen" class="modal-backdrop" @click.self="presetEditorOpen = false">
-      <form class="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="preset-editor-title" @submit.prevent="savePreset">
+      <form class="confirm-modal preset-editor" role="dialog" aria-modal="true" aria-labelledby="preset-editor-title" @submit.prevent="savePreset">
         <button class="modal-close" type="button" aria-label="关闭" @click="presetEditorOpen = false">×</button>
         <h2 id="preset-editor-title">{{ presetEditingId ? "编辑导入预设" : "新建导入预设" }}</h2>
         <label class="field-label" for="preset-name">预设名称</label>
         <input id="preset-name" v-model="presetDraftName" maxlength="80" required placeholder="例如：旅行项目归档" />
-        <label class="field-label" for="preset-pattern">命名规则</label>
-        <input id="preset-pattern" v-model="presetDraftPattern" maxlength="160" required placeholder="日期 / 事件 / 设备" />
-        <p>保存后可在备份流程中应用；每次任务仍会显示摘要并等待确认。</p>
+        <fieldset class="preset-rule">
+          <legend class="field-label">命名规则</legend>
+          <div class="preset-field-choices">
+            <button
+              v-for="field in presetFieldChoices"
+              :key="field"
+              type="button"
+              :disabled="presetDraftFields.includes(field) || presetDraftFields.length >= presetFieldChoices.length"
+              @click="presetDraftFields.push(field)"
+            ><Plus :size="12" />{{ field }}</button>
+          </div>
+          <ol
+            v-if="presetDraftFields.length"
+            class="preset-field-order"
+            role="list"
+            aria-label="目录层级顺序"
+            @pointermove="updatePresetDrag"
+            @pointerup="finishPresetDrag"
+            @pointercancel="finishPresetDrag"
+            @lostpointercapture="finishPresetDrag"
+          >
+            <li v-for="(field, index) in presetDraftFields" :key="index" :class="{ dragging: presetDrag?.index === index }">
+              <span class="preset-field-number" aria-hidden="true">{{ index + 1 }}.</span>
+              <button
+                class="preset-field-grip"
+                type="button"
+                :aria-label="`${field}，按上下方向键排序`"
+                title="按住拖动排序"
+                @pointerdown="startPresetDrag($event, index)"
+                @keydown.up.prevent="movePresetFieldByKey($event, index, -1)"
+                @keydown.down.prevent="movePresetFieldByKey($event, index, 1)"
+              ><span class="preset-grip-dots" aria-hidden="true"></span>{{ field }}</button>
+              <button class="preset-field-remove" type="button" :aria-label="`移除${field}`" title="移除" @click="presetDraftFields.splice(index, 1)">×</button>
+            </li>
+          </ol>
+          <p v-else class="preset-rule-empty">请选择至少一个字段。</p>
+        </fieldset>
         <div class="modal-actions">
           <button class="secondary-button" type="button" @click="presetEditorOpen = false">取消</button>
-          <button class="primary-button" type="submit">保存预设</button>
+          <button class="primary-button" type="submit" :disabled="!presetDraftFields.length">保存预设</button>
         </div>
       </form>
     </div>
@@ -3435,7 +3623,6 @@ function baiduTaskStateLabel(state: string) {
       <form class="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="rename-task-title" @submit.prevent="saveTaskRename">
         <button class="modal-close" type="button" aria-label="关闭" @click="taskToRename = null">×</button>
         <h2 id="rename-task-title">重命名归档记录</h2>
-        <p>只修改记录名称，不会改动备份文件。</p>
         <label class="field-label" for="task-rename">记录名称</label>
         <input id="task-rename" v-model="taskRenameDraft" maxlength="120" required />
         <div class="modal-actions">
@@ -3448,12 +3635,11 @@ function baiduTaskStateLabel(state: string) {
       <form class="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="card-label-title" @submit.prevent="saveCardLabel">
         <button class="modal-close" type="button" aria-label="关闭" @click="cardToEdit = null">×</button>
         <h2 id="card-label-title">存储卡名称与备注</h2>
-        <p>名称与备注保存在本机，按卡片硬件身份关联；同一张卡换读卡器、换盘符后仍能对上。</p>
         <label class="field-label" for="card-label-name">卡片名称</label>
         <input id="card-label-name" v-model="cardDraftName" maxlength="80" :placeholder="cardToEdit.label || '例如：云南旅拍 A 卡'" />
         <label class="field-label" for="card-label-note">备注</label>
         <input id="card-label-note" v-model="cardDraftNote" maxlength="300" placeholder="例如：客户成片已交付" />
-        <p class="card-identity-key">卡片身份：{{ cardToEdit.mountKey }}</p>
+
         <div class="modal-actions">
           <button class="secondary-button" type="button" @click="cardToEdit = null">取消</button>
           <button class="primary-button" type="submit" :disabled="cardSaveBusy">{{ cardSaveBusy ? "保存中…" : "保存" }}</button>
@@ -3511,7 +3697,6 @@ function baiduTaskStateLabel(state: string) {
         ×
       </button>
       <h2>{{ taskReport ? "本地任务报告" : analysisTitle }}</h2>
-      <p>本机结果，未上传原片；质量候选需人工判断。</p>
       <dl class="summary-list">
         <div v-for="row in resultRows" :key="row.label">
           <dt>{{ row.label }}</dt>
@@ -3543,9 +3728,9 @@ const PageHeading = defineComponent({
     return () =>
       h("header", { class: "page-heading-row" }, [
         h("div", [
-          h("span", { class: "eyebrow" }, props.eyebrow),
+          props.eyebrow ? h("span", { class: "eyebrow" }, props.eyebrow) : null,
           h("h1", props.title),
-          h("p", props.description),
+          props.description ? h("p", props.description) : null,
         ]),
         slots.default?.(),
       ]);
