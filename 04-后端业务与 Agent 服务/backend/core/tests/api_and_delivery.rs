@@ -106,18 +106,34 @@ fn delivery_writes_verified_manifest_and_repeat_is_idempotent() {
     let base = f
         .output
         .join(j.options["packageDirectory"].as_str().unwrap());
-    let manifest: Value =
-        serde_json::from_slice(&fs::read(base.join("manifest.json")).unwrap()).unwrap();
+    let archive = f
+        .output
+        .join(format!("{}.zip", j.options["packageDirectory"].as_str().unwrap()));
+    assert!(archive.is_file(), "交付包应输出为 zip 压缩包");
+    assert!(!base.exists(), "压缩完成后不应保留中间目录");
+    let mut zip = zip::ZipArchive::new(fs::File::open(&archive).unwrap()).unwrap();
+    let mut manifest_bytes = Vec::new();
+    zip.by_name("manifest.json")
+        .unwrap()
+        .read_to_end(&mut manifest_bytes)
+        .unwrap();
+    let manifest: Value = serde_json::from_slice(&manifest_bytes).unwrap();
     assert_eq!(
         manifest["entries"][0]["sha256"],
         done.items[0].sha256.as_deref().unwrap()
     );
-    assert!(
-        fs::read_to_string(base.join("contact-sheet.html"))
-            .unwrap()
-            .contains("%26")
-    );
-    assert!(base.join("SHA256SUMS.txt").is_file());
+    let entry_file = manifest["entries"][0]["file"].as_str().unwrap().to_string();
+    assert!(entry_file.starts_with("files/"));
+    let mut copied = Vec::new();
+    zip.by_name(&entry_file).unwrap().read_to_end(&mut copied).unwrap();
+    assert_eq!(copied, b"test photo bytes");
+    let mut sheet = String::new();
+    zip.by_name("contact-sheet.html")
+        .unwrap()
+        .read_to_string(&mut sheet)
+        .unwrap();
+    assert!(sheet.contains("%26"));
+    assert!(zip.by_name("SHA256SUMS.txt").is_ok());
     assert_eq!(
         fs::read(f.source.join("照片 & test.jpg")).unwrap(),
         b"test photo bytes"

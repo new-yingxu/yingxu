@@ -3244,7 +3244,7 @@ function baiduTaskStateLabel(state: string) {
                   :disabled="!deliverySelection.length"
                 >
                   <PackageGlyph />{{
-                    isMock ? "生成交付包（演示）" : "预检并生成交付任务"
+                    isMock ? "生成交付包（演示）" : "预检并生成 ZIP 交付包"
                   }}
                 </button>
               </div>

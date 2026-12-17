@@ -602,8 +602,8 @@ export function createTauriApi(options: Options = {}): AppApi {
       async create(name, mediaIds, includeContactSheet, includeManifest) {
         const destination = await chooseDirectory("destination");
         await consent({
-          title: "创建客户交付包",
-          description: "校验后的副本写入独立目录；排队不代表完成。",
+          title: "创建客户交付包（ZIP）",
+          description: "校验后的副本将打包为 .zip 压缩文件写入所选目录；排队不代表完成。",
           rows: [
             { label: "名称", value: name },
             { label: "素材", value: mediaIds.join("\n") },

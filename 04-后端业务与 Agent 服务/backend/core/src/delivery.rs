@@ -112,7 +112,8 @@ impl Engine {
                 source_root_identity: fsops::fingerprint(&std::fs::metadata(&source.path)?),
             });
         }
-        if fs2::available_space(&root.path)? < total_bytes.saturating_add(1024 * 1024) {
+        let available = fs2::available_space(&root.path)?;
+        if available < total_bytes.saturating_mul(2).saturating_add(4 * 1024 * 1024) {
             return Err(CoreError::new("INSUFFICIENT_SPACE", "交付目的地空间不足"));
         }
         let job = Job {
@@ -191,6 +192,33 @@ impl Engine {
                 .ok_or_else(|| CoreError::new("INVALID_DELIVERY", "缺交付目录"))?,
         );
         let base = target.path.join(directory);
+        let archive_name = format!(
+            "{}.zip",
+            directory
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or_else(|| CoreError::new("INVALID_DELIVERY", "交付包名称无效"))?
+        );
+        let archive_path = root.path.join(&archive_name);
+        // 历史同名记录一旦存在且压缩包完好，重复完成调用保持幂等。
+        let existing: Option<String> = self
+            .store
+            .connect()?
+            .query_row(
+                "SELECT data FROM delivery_packages WHERE id=?1",
+                [&job.id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(data) = existing {
+            let saved: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
+            if saved["archive"] == json!(archive_path.to_string_lossy())
+                && archive_path.is_file()
+            {
+                cleanup_staging(&root.path, &base);
+                return Ok(());
+            }
+        }
         let mut entries = vec![];
         for i in &job.items {
             let relative = i
@@ -258,9 +286,107 @@ impl Engine {
                 html.as_bytes(),
             )?;
         }
-        let data: Value = json!({"id":job.id,"directory":base,"items":entries.len(),"includeContactSheet":job.options["contactSheet"],"includeManifest":job.options["manifest"],"createdAt":job.created_at});
+        write_delivery_archive(
+            &base,
+            &archive_path,
+            &job.items,
+            job.options["manifest"] == true,
+            job.options["contactSheet"] == true,
+        )?;
+        let archive_text = archive_path.to_string_lossy().to_string();
+        let data: Value = json!({"id":job.id,"directory":archive_text,"archive":archive_text,"format":"zip","items":entries.len(),"includeContactSheet":job.options["contactSheet"],"includeManifest":job.options["manifest"],"createdAt":job.created_at});
         self.store.connect()?.execute("INSERT INTO delivery_packages(id,data,created_at) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET data=excluded.data",params![job.id,data.to_string(),now()])?;
+        // 压缩包已落盘并登记后，清理中间副本目录，避免目的地保留两份数据。
+        cleanup_staging(&root.path, &base);
         Ok(())
+    }
+}
+
+fn write_delivery_archive(
+    staging: &Path,
+    archive: &Path,
+    items: &[JobItem],
+    manifest: bool,
+    contact_sheet: bool,
+) -> CoreResult<()> {
+    use std::io::Write;
+    let archive_error = |error: &dyn std::fmt::Display| {
+        CoreError::new("DELIVERY_ARCHIVE_FAILED", format!("生成交付压缩包失败：{error}"))
+    };
+    let temporary = archive.with_extension("zip.tmp");
+    if temporary.exists() {
+        let meta = std::fs::symlink_metadata(&temporary)?;
+        if !meta.is_file() || meta.file_type().is_symlink() {
+            return Err(CoreError::new("UNSAFE_PATH", "交付压缩包临时路径不安全"));
+        }
+        std::fs::remove_file(&temporary)?;
+    }
+    let result = (|| -> CoreResult<()> {
+        let file = std::fs::File::create(&temporary)?;
+        let mut writer = zip::ZipWriter::new(std::io::BufWriter::new(file)).set_auto_large_file();
+        let options =
+            zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for item in items {
+            let relative = item
+                .output
+                .strip_prefix(staging)
+                .map_err(|e| CoreError::new("UNSAFE_PATH", e))?;
+            let name = relative.to_string_lossy().replace('\\', "/");
+            writer
+                .start_file(name, options)
+                .map_err(|e| archive_error(&e))?;
+            let mut input = std::fs::File::open(&item.output)?;
+            std::io::copy(&mut input, &mut writer)?;
+        }
+        if manifest {
+            for name in ["manifest.json", "SHA256SUMS.txt"] {
+                writer
+                    .start_file(name, options)
+                    .map_err(|e| archive_error(&e))?;
+                writer.write_all(&std::fs::read(staging.join(name))?)?;
+            }
+        }
+        if contact_sheet {
+            writer
+                .start_file("contact-sheet.html", options)
+                .map_err(|e| archive_error(&e))?;
+            writer.write_all(&std::fs::read(staging.join("contact-sheet.html"))?)?;
+        }
+        let buffered = writer.finish().map_err(|e| archive_error(&e))?;
+        let file = buffered
+            .into_inner()
+            .map_err(|e| archive_error(&e))?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    if archive.exists() {
+        let meta = std::fs::symlink_metadata(archive)?;
+        if !meta.is_file() || meta.file_type().is_symlink() {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(CoreError::new("UNSAFE_PATH", "交付包目标路径不是普通文件"));
+        }
+        std::fs::remove_file(archive)?;
+    }
+    if let Err(error) = std::fs::rename(&temporary, archive) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+fn cleanup_staging(root: &Path, staging: &Path) {
+    if staging.parent() != Some(root) {
+        return;
+    }
+    let Ok(meta) = std::fs::symlink_metadata(staging) else {
+        return;
+    };
+    if meta.file_type().is_dir() && !meta.file_type().is_symlink() {
+        let _ = std::fs::remove_dir_all(staging);
     }
 }
 fn write_metadata(root: &SafeDir, path: &Path, bytes: &[u8]) -> CoreResult<()> {

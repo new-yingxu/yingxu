@@ -5839,6 +5839,7 @@ dependencies = [
  "walkdir",
  "webpki-roots",
  "windows-sys 0.59.0",
+ "zip",
 ]
 
 [[package]]
