@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { errorText } from '../api/tauri'
 
 type Task = { taskId:string; localPath:string; remotePath:string; bytes:number; sha256:string; state:string; error?:string; chunksDone:number; chunksTotal:number; verifiedRemote:boolean; verification?:string; speedBytesPerSecond?:number; remainingSeconds?:number }
 type Replica = { id:string; path:string; bytes?:number; sha256:string }
@@ -38,7 +39,7 @@ async function refresh() {
 async function perform(fn:()=>Promise<void>) {
   if (busy.value) return
   busy.value=true;error.value='';message.value=''
-  try { await fn() } catch (e) { error.value=String(e) } finally { busy.value=false }
+  try { await fn() } catch (e) { error.value=errorText(e) } finally { busy.value=false }
 }
 async function connect() {
   await perform(async()=>{
@@ -53,7 +54,7 @@ function poll() {
       const result=await request<{state:string}>('pollAuth')
       if (result.state==='authorized') {waiting.value=false;message.value='百度网盘已连接。';await refresh()}
       else poll()
-    } catch(e) {waiting.value=false;error.value=String(e)}
+    } catch(e) {waiting.value=false;error.value=errorText(e)}
   },1500)
 }
 async function authorizeFolder() {
@@ -79,7 +80,7 @@ async function run() {
     if(result.error)error.value=`${taskError(result.error)}本地副本保留。`
     else message.value=result.state==='completed'?'上传完成，网盘 MD5 与文件大小核对一致。':`任务状态：${stateLabels[result.state]||result.state}`
     await refresh()
-  }catch(e){error.value=String(e)}finally{running.value=false;if(progressTimer)clearInterval(progressTimer)}
+  }catch(e){error.value=errorText(e)}finally{running.value=false;if(progressTimer)clearInterval(progressTimer)}
 }
 async function cancel(task:Task) { await perform(async()=>{await request('cancel',{taskId:task.taskId});message.value='已请求停止后续分片；远端已上传内容不会自动删除。';await refresh()}) }
 async function disconnect() {await perform(async()=>{await request('disconnect',{confirmed:true});disconnectConfirm.value=false;status.value={authorized:false};accountName.value='';message.value='已移除本机百度凭据。网盘文件保留；应用授权可在百度账号中管理。'})}

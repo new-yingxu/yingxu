@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { agentModelDisplayLabel, agentModelSelection, canSendAgent, friendlyUiError, presetDisplayName } from "../evidence/ui-safety-module/ui-safety.js";
+import { agentModelDisplayLabel, agentModelSelection, canSendAgent, friendlyUiError, localizedErrorText, presetDisplayName } from "../evidence/ui-safety-module/ui-safety.js";
 
 const cloudConfig = { configured: true, provider: "deepseek", model: "deepseek-chat", secretStorage: "os_keychain" };
 assert.equal(agentModelDisplayLabel(cloudConfig), "云端 · DeepSeek · deepseek-chat");
@@ -16,7 +16,11 @@ assert.equal(friendlyUiError(Object.assign(new Error("已取消目录选择"), {
 assert.equal(friendlyUiError(Object.assign(new Error("cancelled"), { code: "USER_CANCELLED" })), "已取消操作，未执行更改。");
 assert.equal(friendlyUiError(Object.assign(new Error("not ready"), { code: "REPORT_NOT_READY" })), "当前任务尚未生成报告，请在任务完成后再查看。");
 assert.equal(friendlyUiError(Object.assign(new Error("unexpected"), { code: "INTERNAL_CODE" })), null);
-console.log("PASS cancellation and unready-report feedback hide internal codes");
+assert.equal(localizedErrorText({ code: "VERIFIED_REPLICA_REQUIRED", message: "75d0a52-ff19-4e6c-a82f-63da5f792e74" }), "所选素材还没有完成校验的备份副本，请先完成备份后再生成交付包。");
+assert.equal(/[A-Za-z]/.test(localizedErrorText({ code: "UNKNOWN_CODE", message: "unexpected failure" })), false);
+assert.equal(/[A-Za-z]/.test(localizedErrorText({ code: "LOCAL_AGENT_REQUEST_REJECTED", message: "HTTP 502" })), false);
+assert.equal(localizedErrorText("DELIVERY_ARCHIVE_FAILED: io error"), "生成交付压缩包失败，请检查磁盘空间和目录权限后重试。");
+console.log("PASS user-facing error text is localized without raw codes");
 
 const presets = [
   { id: "preset-default", name: "新建预设", pattern: "日期", isDefault: false },
@@ -31,7 +35,7 @@ console.log("PASS preset labels distinguish duplicate/default names and preserve
 const app = await readFile(new URL("../src/App.vue", import.meta.url), "utf8");
 const styles = await readFile(new URL("../src/style.css", import.meta.url), "utf8");
 assert.match(app, /:checked="isMock \? settings\.startOnLogin : false"[\s\S]*?:disabled="!isMock"/);
-assert.match(app, /本版本尚不支持开机启动/);
+assert.match(app, /开机启动能力尚未接入，当前偏好不生效/);
 assert.match(app, /:checked="isMock \? settings\.backgroundOnClose : false"[\s\S]*?:disabled="!isMock"/);
 console.log("PASS unsupported launch/background controls render unchecked and disabled in native mode");
 

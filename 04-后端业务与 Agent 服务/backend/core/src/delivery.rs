@@ -80,9 +80,12 @@ impl Engine {
         let mut seen = std::collections::HashSet::new();
         for media in media_ids {
             if !seen.insert(media) {
-                return Err(CoreError::new("DUPLICATE_SELECTION", media));
+                return Err(CoreError::new(
+                    "DUPLICATE_SELECTION",
+                    "所选素材中包含重复项，请重新选择。",
+                ));
             }
-            let (path,expected):(String,String)=c.query_row("SELECT path,sha256 FROM replicas WHERE media_id=?1 AND verified=1 ORDER BY checked_at DESC LIMIT 1",[media],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|_|CoreError::new("VERIFIED_REPLICA_REQUIRED",media))?;
+            let (path,expected):(String,String)=c.query_row("SELECT path,sha256 FROM replicas WHERE media_id=?1 AND verified=1 ORDER BY checked_at DESC LIMIT 1",[media],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|_|CoreError::new("VERIFIED_REPLICA_REQUIRED","所选素材还没有完成校验的备份副本，请先完成备份后再生成交付包。"))?;
             let path = PathBuf::from(path);
             let source = SafeDir::open(path.parent().unwrap())?;
             let relative = PathBuf::from(path.file_name().unwrap());

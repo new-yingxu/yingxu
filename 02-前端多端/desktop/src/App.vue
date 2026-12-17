@@ -369,7 +369,7 @@ async function setNamingRecognition(enabled: boolean) {
   } catch (error) {
     if (run === namingRun) {
       namingEnabled.value = false;
-      const detail = errorText(error).replace(/^\[[A-Z0-9_]+\]\s*/, "").trim().slice(0, 80);
+      const detail = errorText(error).slice(0, 80);
       say(
         namingModel.value
           ? `AI 命名失败${detail ? `：${detail}` : ""}。已关闭自动识别，可手动填写。`
@@ -769,7 +769,7 @@ async function checkAppUpdates() {
     updateCheckResult.value = result;
     updateCheckedAt.value = new Date().toLocaleString();
   } catch (error) {
-    updateCheckError.value = error instanceof Error ? error.message : "版本查询暂时不可用，请稍后重试。";
+    updateCheckError.value = errorText(error, "版本查询暂时不可用，请稍后重试。");
   } finally {
     updateCheckBusy.value = false;
   }
@@ -791,7 +791,7 @@ async function installAppUpdate() {
     updateInstallPhase.value = "installed";
   } catch (error) {
     updateInstallPhase.value = "idle";
-    updateCheckError.value = error instanceof Error ? error.message : "更新下载失败，请稍后重试。";
+    updateCheckError.value = errorText(error, "更新下载失败，请稍后重试。");
   } finally {
     updateInstallBusy.value = false;
   }
@@ -1359,7 +1359,7 @@ async function selectAgentModel() {
     agentSelectedModel.value = agentModelValue.value;
   } catch (error) {
     agentSelectedModel.value = agentModelValue.value;
-    say(error instanceof Error ? error.message : "切换模型失败，请在偏好设置 → Agent 与模型中检查模型配置。");
+    say(errorText(error, "切换模型失败，请在偏好设置 → Agent 与模型中检查模型配置。"));
   } finally {
     agentModelBusy.value = false;
   }
@@ -2696,7 +2696,7 @@ function baiduTaskStateLabel(state: string) {
                       >{{ destination.name }} ·
                       {{ taskStateLabel(destination.state)
                       }}{{
-                        destination.error ? `：${destination.error}` : ""
+                        destination.error ? `：${errorText(destination.error)}` : ""
                       }}</i
                     >
                   </div>
@@ -2754,7 +2754,7 @@ function baiduTaskStateLabel(state: string) {
                   class="result-banner failed"
                   role="alert"
                 >
-                  <b>任务错误</b><span>{{ selectedTask.error }}</span>
+                  <b>任务错误</b><span>{{ errorText(selectedTask.error) }}</span>
                 </div>
                 <div
                   v-if="resultSummary"
@@ -2791,8 +2791,9 @@ function baiduTaskStateLabel(state: string) {
                     <Cloud :size="17" /><span
                       ><b>{{ destination.name }}</b
                       ><small>{{
-                        destination.error ||
-                        `阶段：${taskStateLabel(destination.state)} · ${destination.progress}%`
+                        destination.error
+                          ? errorText(destination.error)
+                          : `阶段：${taskStateLabel(destination.state)} · ${destination.progress}%`
                       }}</small></span
                     ><span :class="['state-pill', destination.state]">{{
                       taskStateLabel(destination.state)

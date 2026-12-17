@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { AgentMatch, LocalFileActionService, MediaKind, QuarantineItem } from '../api/contracts'
 import type { LocalFileActionPreview, LocalFileActionReceipt } from '../api/local-file-actions'
+import { errorText } from '../api/tauri'
 
 const props = defineProps<{ service: LocalFileActionService; matches: AgentMatch[]; demo?: boolean }>()
 const localMedia = computed(() => props.matches.flatMap((match) => {
@@ -43,7 +44,7 @@ function quarantineLabel(state: string) { return quarantineStateLabel[state] ?? 
 
 async function refreshQuarantine() {
   try { quarantine.value = await props.service.listQuarantine() }
-  catch (reason) { error.value = reason instanceof Error ? reason.message : String(reason) }
+  catch (reason) { error.value = errorText(reason) }
 }
 function fileName(match: { name: string }) { return match.name }
 function kindOf(match: { kind: MediaKind }): MediaKind { return match.kind }
@@ -58,7 +59,7 @@ async function prepareRename(mediaId: string) {
   try {
     preview.value = await props.service.prepare({ tool: 'rename_item', mediaId, newName: newName.value.trim() })
     renameMediaId.value = null
-  } catch (reason) { error.value = reason instanceof Error ? reason.message : String(reason) }
+  } catch (reason) { error.value = errorText(reason) }
   finally { busy.value = false }
 }
 async function prepareMove(mediaId: string) {
@@ -68,7 +69,7 @@ async function prepareMove(mediaId: string) {
     const grant = await props.service.selectDirectory()
     if (!grant) { notice.value = '已取消选择目标目录。'; return }
     preview.value = await props.service.prepare({ tool: 'move_item', mediaId, destinationGrantId: grant.grantId })
-  } catch (reason) { error.value = reason instanceof Error ? reason.message : String(reason) }
+  } catch (reason) { error.value = errorText(reason) }
   finally { busy.value = false }
 }
 async function stageCandidate(mediaId: string) {
@@ -78,14 +79,14 @@ async function stageCandidate(mediaId: string) {
     const result = await props.service.stageCandidate(mediaId)
     notice.value = `已将“${result.name}”复制到待处理废片；原始素材保持不变。`
     await refreshQuarantine()
-  } catch (reason) { error.value = reason instanceof Error ? reason.message : String(reason) }
+  } catch (reason) { error.value = errorText(reason) }
   finally { busy.value = false }
 }
 async function prepareCleanup(item: QuarantineItem) {
   if (busy.value) return
   busy.value = true; error.value = ''; notice.value = ''; receipt.value = null
   try { preview.value = await props.service.prepare({ tool: 'cleanup_quarantine', quarantineId: item.id }) }
-  catch (reason) { error.value = reason instanceof Error ? reason.message : String(reason) }
+  catch (reason) { error.value = errorText(reason) }
   finally { busy.value = false }
 }
 async function decide(accepted: boolean) {
@@ -97,7 +98,7 @@ async function decide(accepted: boolean) {
     preview.value = null
     renameMediaId.value = null
     await refreshQuarantine()
-  } catch (reason) { error.value = reason instanceof Error ? reason.message : String(reason); preview.value = null }
+  } catch (reason) { error.value = errorText(reason); preview.value = null }
   finally { busy.value = false }
 }
 onMounted(() => { expiryTicker = setInterval(() => { now.value = Date.now() }, 1000); void refreshQuarantine() })
@@ -165,7 +166,7 @@ onUnmounted(() => { if (expiryTicker) clearInterval(expiryTicker) })
       <p v-if="receipt.sourcePath">来源：{{ receipt.sourcePath }}（{{ receipt.sourcePreserved ? '仍保留' : '已移除或重命名' }}）</p>
       <p v-if="receipt.targetPath">目标：{{ receipt.targetPath }}（{{ receipt.destinationCreated ? '已创建' : '未创建' }}）</p>
       <p v-if="receipt.sha256">SHA-256：{{ receipt.sha256 }}</p>
-      <p v-if="receipt.error" class="error-text">{{ receipt.error.code }}：{{ receipt.error.message }}</p>
+      <p v-if="receipt.error" class="error-text">{{ errorText(receipt.error) }}</p>
       <p v-if="receipt.tool === 'cleanup_quarantine' && receipt.status === 'succeeded'" class="restore-boundary">
         原始素材未动。这份隔离副本仍可通过系统废纸篓恢复；放回后刷新隔离列表即可重新校验并更新状态。
       </p>

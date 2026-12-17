@@ -15,6 +15,7 @@ import type {
   VolumeCard,
 } from "./contracts";
 import { ACTION_WINDOW_MS, createLocalAgentService, type LocalActionReceipt, type LocalOpenPlan, type LocalTurnRequest, type LocalTurnResponse, type LocalToolResult } from "./local-agent";
+import { localizedErrorText } from "./ui-safety";
 import { confirmLocalFileAction, prepareLocalFileAction, selectLocalDirectory } from "./local-file-actions";
 import { formatBytes, formatTime, mapJob, mapMedia } from "./format";
 import type { RawJob, RawMedia } from "./format";
@@ -28,11 +29,8 @@ export class ApiError extends Error {
     this.name = "ApiError";
   }
 }
-export function errorText(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (error && typeof error === "object" && "code" in error)
-    return `[${String(error.code)}] ${"message" in error ? String(error.message) : "请求失败"}`;
-  return String(error);
+export function errorText(error: unknown, fallback = "操作失败，请稍后重试。"): string {
+  return localizedErrorText(error, fallback);
 }
 export type Invoke = <T>(
   command: string,

@@ -83,7 +83,7 @@ export function mapJob(j: RawJob): ArchiveTask {
       j.state === "running"
         ? `${formatBytes(j.runtime?.speedBytesPerSecond || 0)}/s`
         : "—",
-    phase: phases[j.phase] || j.phase,
+    phase: phases[j.phase] || (/^[a-zA-Z0-9_]+$/.test(j.phase) ? "处理中" : j.phase),
     currentFile:
       j.state === "running"
         ? (j.runtime?.currentFile || undefined)

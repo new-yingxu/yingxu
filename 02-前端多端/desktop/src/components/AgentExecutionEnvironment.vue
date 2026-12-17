@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { ModelService, ModelStatus } from '../api/contracts'
 import { localAgentStatusView, withLocalAgentStatusTimeout } from '../api/local-agent'
+import { errorText } from '../api/tauri'
 
 const props = defineProps<{ service?: ModelService; query: string; busy?: boolean }>()
 const emit = defineEmits<{ preview: [] }>()
@@ -28,7 +29,7 @@ async function refresh() {
   } catch (error) {
     if (!mounted.value) return
     if (error && typeof error === 'object' && 'code' in error && error.code === 'LOCAL_AGENT_STATUS_TIMEOUT') timedOut.value = true
-    failure.value = error instanceof Error ? error.message : '读取本机 Agent 状态失败。'
+    failure.value = errorText(error, '读取本机智能助手状态失败。')
   } finally {
     if (mounted.value) loading.value = false
   }
