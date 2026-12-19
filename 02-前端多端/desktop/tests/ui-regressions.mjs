@@ -47,6 +47,9 @@ console.log("PASS library and archive search inputs and requests use isolated qu
 assert.match(app, /<CloudModelSettings :service="api\.modelProviderConfig"/);
 assert.match(app, /const canUseBaidu = computed\(\(\) => !!api\.netdisk\)/);
 assert.match(app, /:api="api\.netdisk"/);
-assert.match(app, /<NetdiskPanel v-if="api\.netdisk" :api="api\.netdisk" \/>/);
+assert.match(app, /<NetdiskPanel v-if="api\.netdisk" :api="api\.netdisk" :allow-upload="settings\.allowUpload" \/>/);
+assert.match(app, /allowUpload: true,\s*allowCloudModel: true/);
+assert.match(app, /<b>允许上传<\/b>/);
+assert.match(app, /<b>允许云端模型<\/b>/);
 assert.match(styles, /\.native-home-lower\{column-gap:9px;row-gap:9px\}/);
 assert.doesNotMatch(app, /id="naming"/, "设置页已移除命名与智能整理分区");
