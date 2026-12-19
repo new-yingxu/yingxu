@@ -369,8 +369,15 @@ impl Engine {
                     [],
                     |r| r.get(0),
                 )?;
+                let (verified_count, verified_bytes): (i64, i64) = c.query_row(
+                    "SELECT COUNT(*),COALESCE(SUM(bytes),0) FROM media_items WHERE EXISTS (SELECT 1 FROM replicas WHERE replicas.media_id=media_items.id AND replicas.verified=1)",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                let disk_total = fs2::total_space(&self.store.root).unwrap_or(0);
+                let disk_available = fs2::available_space(&self.store.root).unwrap_or(0);
                 Ok(
-                    json!({"tasks":self.store.jobs()?.into_iter().take(5).collect::<Vec<_>>(),"fileCount":count,"totalBytes":bytes,"reviewCount":review}),
+                    json!({"tasks":self.store.jobs()?.into_iter().take(5).collect::<Vec<_>>(),"fileCount":count,"totalBytes":bytes,"reviewCount":review,"verifiedCount":verified_count,"verifiedBytes":verified_bytes,"diskTotalBytes":disk_total,"diskAvailableBytes":disk_available}),
                 )
             }
             _ => self.call_extension(method, p),

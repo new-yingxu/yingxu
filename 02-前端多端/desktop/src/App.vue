@@ -451,7 +451,17 @@ const settings = reactive<AppSettings>({
   autoAnalyze: true,
   similarity: 88,
   maxUploadMbps: 0,
+  conflictPolicy: "smart",
 });
+const conflictPolicyOptions: { value: AppSettings["conflictPolicy"]; label: string; detail: string }[] = [
+  { value: "smart", label: "智能处理（推荐）", detail: "内容相同跳过；不同内容自动添加序号，不覆盖已有文件" },
+  { value: "overwrite", label: "覆盖同名文件", detail: "同名文件先完成校验再替换目标已有文件，原目标内容将被覆盖" },
+  { value: "skip", label: "跳过同名文件", detail: "遇到同名文件直接跳过，不覆盖目标已有文件" },
+  { value: "rename", label: "重命名保留两份", detail: "存在同名文件时始终自动添加序号，保留两份" },
+];
+const conflictPolicyDetail = computed(
+  () => conflictPolicyOptions.find((item) => item.value === settings.conflictPolicy)?.detail || conflictPolicyOptions[0].detail,
+);
 const deliveryName = ref("客户交付包 · 春日人像");
 const deliveryContact = ref(true);
 const deliveryManifest = ref(true);
@@ -461,6 +471,17 @@ const summary = reactive({
   totalSize: "",
   destinations: 0,
   reviewCount: 0,
+  diskTotalBytes: 0,
+  diskAvailableBytes: 0,
+  verifiedCount: 0,
+  verifiedBytes: 0,
+});
+const diskUsage = computed(() => {
+  const total = Math.max(0, summary.diskTotalBytes || 0);
+  const available = Math.min(total, Math.max(0, summary.diskAvailableBytes || 0));
+  const used = total > 0 ? Math.max(0, total - available) : 0;
+  const percent = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
+  return { total, available, used, percent, hasData: total > 0 };
 });
 const dashboardBaiduProvider = ref<NetdiskProvider | null>(null);
 const dashboardBaiduTasks = ref<NetdiskTask[]>([]);
@@ -3353,21 +3374,63 @@ function baiduTaskStateLabel(state: string) {
                         )
                       "
                   /></label>
-                  <div class="setting-row">
+                  <div class="setting-row conflict-policy-row">
                     <span
                       ><b>同名文件策略</b
-                      ><small>内容相同跳过；不同内容添加序号</small></span
-                    ><span class="state-pill success">不覆盖原文件</span>
+                      ><small>{{ conflictPolicyDetail }}</small></span
+                    ><select
+                      class="select-field conflict-policy-select"
+                      :value="settings.conflictPolicy"
+                      aria-label="同名文件策略"
+                      @change="
+                        updateSetting(
+                          'conflictPolicy',
+                          ($event.target as HTMLSelectElement)
+                            .value as AppSettings['conflictPolicy'],
+                        )
+                      "
+                    >
+                      <option
+                        v-for="policy in conflictPolicyOptions"
+                        :key="policy.value"
+                        :value="policy.value"
+                      >
+                        {{ policy.label }}
+                      </option>
+                    </select>
                   </div>
-                  <div class="setting-row">
+                  <div class="setting-row disk-summary-row">
                     <span
                       ><b>本机空间与已备份统计</b
                       ><small>{{
-                        isMock
-                          ? "显示 384 GB / 1 TB · 演示值"
-                          : `已索引 ${summary.totalSize}，目标空闲空间在预检时检查`
+                        `已索引 ${summary.totalSize || "—"}，已备份 ${summary.verifiedCount.toLocaleString()} 项${summary.verifiedBytes ? `（${formatBytes(summary.verifiedBytes)}）` : ""} · 目标空闲空间在预检时检查`
                       }}</small></span
-                    ><HardDrive :size="16" />
+                    >
+                    <div class="disk-summary">
+                      <div
+                        class="disk-ring"
+                        role="img"
+                        :aria-label="`本机磁盘已使用 ${diskUsage.percent}%`"
+                        :style="diskUsage.hasData ? { background: `conic-gradient(var(--green) ${diskUsage.percent}%, var(--line) 0)` } : undefined"
+                      >
+                        <span
+                          ><b>{{ diskUsage.hasData ? `${diskUsage.percent}%` : "—" }}</b
+                          ><small>已用</small></span
+                        >
+                      </div>
+                      <div class="disk-legend">
+                        <span
+                          ><i class="used"></i>已用
+                          {{ diskUsage.hasData ? formatBytes(diskUsage.used) : "—" }}</span
+                        ><span
+                          ><i class="free"></i>可用
+                          {{ diskUsage.hasData ? formatBytes(diskUsage.available) : "—" }}</span
+                        ><span
+                          ><i class="total"></i>共
+                          {{ diskUsage.hasData ? formatBytes(diskUsage.total) : "—" }}</span
+                        >
+                      </div>
+                    </div>
                   </div>
                 </section>
                 <section id="naming" class="panel settings-section">

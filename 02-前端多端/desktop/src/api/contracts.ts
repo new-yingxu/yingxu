@@ -62,6 +62,7 @@ export interface NamePreset {
   pattern: string;
   isDefault: boolean;
 }
+export type ConflictPolicy = "smart" | "overwrite" | "skip" | "rename";
 export interface AppSettings {
   theme: "light" | "dark";
   startOnLogin: boolean;
@@ -70,6 +71,7 @@ export interface AppSettings {
   autoAnalyze: boolean;
   similarity: number;
   maxUploadMbps: number;
+  conflictPolicy: ConflictPolicy;
 }
 export type AgentMatch =
   | { kind: "media"; media: MediaFile }
@@ -157,6 +159,10 @@ export interface DesktopApi {
       totalSize: string;
       destinations: number;
       reviewCount: number;
+      diskTotalBytes: number;
+      diskAvailableBytes: number;
+      verifiedCount: number;
+      verifiedBytes: number;
     }>;
   };
   backup: {

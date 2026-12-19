@@ -246,6 +246,17 @@ impl Engine {
                 failed: 0,
             })
             .collect();
+        let conflict_policy = self
+            .store
+            .get::<Value>("settings", "preferences")
+            .ok()
+            .and_then(|settings| {
+                settings
+                    .get("conflictPolicy")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "smart".into());
         let mut job = Job {
             id: job_id.clone(),
             name: p.request.name,
@@ -268,7 +279,7 @@ impl Engine {
             targets: targets.clone(),
             items: vec![],
             error: None,
-            options: json!({"planId":plan_id}),
+            options: json!({"planId":plan_id,"conflictPolicy":conflict_policy}),
             runtime: json!({}),
         };
         if let Some((kind, options)) = &context {
@@ -543,6 +554,8 @@ impl Worker {
         )?;
         tx.commit()?;
         let job = e.store.job(&job_id)?;
+        let conflict_policy =
+            fsops::ConflictPolicy::from_setting(job.options["conflictPolicy"].as_str());
         for mut item in job.items.iter().filter(|i| i.state == "pending").cloned() {
             if e.store.state(&job_id)? != "running" {
                 break;
@@ -610,6 +623,7 @@ impl Worker {
                         output: relative_output,
                         verify: job.verify,
                         expected_digest: item.expected_sha256.as_deref(),
+                        conflict: conflict_policy,
                     },
                     &mut check,
                     &mut journal,
@@ -632,7 +646,15 @@ impl Worker {
                         "UPDATE media_items SET sha256=?1 WHERE id=?2",
                         params![copied.sha256, item.media_id],
                     )?;
-                    tx.execute("INSERT INTO replicas(id,job_id,media_id,path,sha256,verified,checked_at) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(job_id,path) DO UPDATE SET sha256=excluded.sha256,verified=excluded.verified,checked_at=excluded.checked_at",params![id(),job_id,item.media_id,item.output.to_string_lossy(),copied.sha256,copied.verified,now()])?;
+                    if !(copied.skipped && !copied.verified) {
+                        if !copied.skipped {
+                            tx.execute(
+                                "UPDATE replicas SET verified=0 WHERE path=?1 AND job_id<>?2",
+                                params![item.output.to_string_lossy(), job_id],
+                            )?;
+                        }
+                        tx.execute("INSERT INTO replicas(id,job_id,media_id,path,sha256,verified,checked_at) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(job_id,path) DO UPDATE SET sha256=excluded.sha256,verified=excluded.verified,checked_at=excluded.checked_at",params![id(),job_id,item.media_id,item.output.to_string_lossy(),copied.sha256,copied.verified,now()])?;
+                    }
                     tx.commit()?;
                 }
                 Err(err) if err.code == "INTERRUPTED" => break,
@@ -662,7 +684,7 @@ impl Worker {
     }
 }
 pub fn default_settings() -> Value {
-    json!({"theme":"light","startOnLogin":true,"backgroundOnClose":true,"verify":true,"autoAnalyze":true,"similarity":88,"maxUploadMbps":0})
+    json!({"theme":"light","startOnLogin":true,"backgroundOnClose":true,"verify":true,"autoAnalyze":true,"similarity":88,"maxUploadMbps":0,"conflictPolicy":"smart"})
 }
 
 trait FileName {

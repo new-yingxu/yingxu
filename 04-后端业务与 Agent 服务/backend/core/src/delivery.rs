@@ -116,7 +116,11 @@ impl Engine {
             });
         }
         let available = fs2::available_space(&root.path)?;
-        if available < total_bytes.saturating_mul(2).saturating_add(4 * 1024 * 1024) {
+        if available
+            < total_bytes
+                .saturating_mul(2)
+                .saturating_add(4 * 1024 * 1024)
+        {
             return Err(CoreError::new("INSUFFICIENT_SPACE", "交付目的地空间不足"));
         }
         let job = Job {
@@ -215,9 +219,7 @@ impl Engine {
             .optional()?;
         if let Some(data) = existing {
             let saved: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
-            if saved["archive"] == json!(archive_path.to_string_lossy())
-                && archive_path.is_file()
-            {
+            if saved["archive"] == json!(archive_path.to_string_lossy()) && archive_path.is_file() {
                 cleanup_staging(&root.path, &base);
                 return Ok(());
             }
@@ -314,7 +316,10 @@ fn write_delivery_archive(
 ) -> CoreResult<()> {
     use std::io::Write;
     let archive_error = |error: &dyn std::fmt::Display| {
-        CoreError::new("DELIVERY_ARCHIVE_FAILED", format!("生成交付压缩包失败：{error}"))
+        CoreError::new(
+            "DELIVERY_ARCHIVE_FAILED",
+            format!("生成交付压缩包失败：{error}"),
+        )
     };
     let temporary = archive.with_extension("zip.tmp");
     if temporary.exists() {
@@ -327,8 +332,8 @@ fn write_delivery_archive(
     let result = (|| -> CoreResult<()> {
         let file = std::fs::File::create(&temporary)?;
         let mut writer = zip::ZipWriter::new(std::io::BufWriter::new(file)).set_auto_large_file();
-        let options =
-            zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
         for item in items {
             let relative = item
                 .output
@@ -356,9 +361,7 @@ fn write_delivery_archive(
             writer.write_all(&std::fs::read(staging.join("contact-sheet.html"))?)?;
         }
         let buffered = writer.finish().map_err(|e| archive_error(&e))?;
-        let file = buffered
-            .into_inner()
-            .map_err(|e| archive_error(&e))?;
+        let file = buffered.into_inner().map_err(|e| archive_error(&e))?;
         file.sync_all()?;
         Ok(())
     })();

@@ -186,6 +186,14 @@ impl Engine {
             if k == "theme" && !matches!(v.as_str(), Some("light" | "dark")) {
                 return Err(CoreError::new("INVALID_THEME", k));
             }
+            if k == "conflictPolicy"
+                && !matches!(v.as_str(), Some("smart" | "overwrite" | "skip" | "rename"))
+            {
+                return Err(CoreError::new(
+                    "INVALID_CONFLICT_POLICY",
+                    "同名文件策略无效，请重新选择。",
+                ));
+            }
             if (k == "similarity" && v.as_u64().unwrap_or(0) > 100)
                 || (k == "maxUploadMbps" && v.as_u64().unwrap_or(0) > 100000)
             {

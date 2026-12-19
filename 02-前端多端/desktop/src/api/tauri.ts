@@ -415,6 +415,10 @@ export function createTauriApi(options: Options = {}): AppApi {
           fileCount: number;
           totalBytes: number;
           reviewCount: number;
+          diskTotalBytes?: number;
+          diskAvailableBytes?: number;
+          verifiedCount?: number;
+          verifiedBytes?: number;
         }>("workbench.snapshot");
         return {
           tasks: s.tasks.map(mapJob),
@@ -424,6 +428,10 @@ export function createTauriApi(options: Options = {}): AppApi {
           destinations: new Set(
             s.tasks.flatMap((j) => j.targets.map((t) => t.path)),
           ).size,
+          diskTotalBytes: s.diskTotalBytes ?? 0,
+          diskAvailableBytes: s.diskAvailableBytes ?? 0,
+          verifiedCount: s.verifiedCount ?? 0,
+          verifiedBytes: s.verifiedBytes ?? 0,
         };
       },
     },

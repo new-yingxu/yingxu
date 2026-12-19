@@ -21,7 +21,7 @@ const taskData: ArchiveTask[] = [
   { id: 'YX-20250421-009', name: '山野纪行 · 年度整理', state: 'success', createdAt: '昨天 16:28', files: 842, size: '28.4 GB', progress: 100, speed: '—', phase: '已完成', source: 'CFexpress/PRIVATE', destinations: [{ id: 'local', name: '本机硬盘', state: 'success', progress: 100 }, { id: 'baidu', name: '百度网盘', state: 'success', progress: 100 }] },
   { id: 'YX-20250419-003', name: '城市漫步 · 副本同步', state: 'partial', createdAt: '4 月 19 日', files: 324, size: '12.1 GB', progress: 100, speed: '—', phase: '部分完成', source: '移动硬盘/DCIM', destinations: [{ id: 'local', name: '本机硬盘', state: 'success', progress: 100 }] },
 ]
-const defaultSettings: AppSettings = { theme: 'light', startOnLogin: true, backgroundOnClose: true, verify: true, autoAnalyze: true, similarity: 88, maxUploadMbps: 0 }
+const defaultSettings: AppSettings = { theme: 'light', startOnLogin: true, backgroundOnClose: true, verify: true, autoAnalyze: true, similarity: 88, maxUploadMbps: 0, conflictPolicy: 'smart' }
 let settings = { ...defaultSettings }
 let tasks = taskData.map(task => structuredClone(task))
 let presets: NamePreset[] = [
@@ -85,7 +85,7 @@ export function createMockApi(): DesktopApi {
       },
       async listQuarantine() { await delay(40); return demoQuarantine.map((item) => ({ ...item })) },
     },
-    workbench: { async snapshot() { await delay(); return { tasks: tasks.slice(0, 3), fileCount: 2486, totalSize: '1.28 TB', destinations: 2, reviewCount: 36 } } },
+    workbench: { async snapshot() { await delay(); return { tasks: tasks.slice(0, 3), fileCount: 2486, totalSize: '1.28 TB', destinations: 2, reviewCount: 36, diskTotalBytes: 1024 ** 4, diskAvailableBytes: Math.round(1024 ** 4 * 0.62), verifiedCount: 2318, verifiedBytes: 1024 ** 4 * 0.34 } } },
     backup: {
       async scan(source) { await delay(340); const mount = source || '/Volumes/SD_CARD/DCIM'; return { sources: [{ id: 'sd-1', name: mount.split(/[\\/]/).filter(Boolean).pop() || 'SD_CARD', path: mount, files: 1248, size: '42.8 GB', free: '84.6 GB' }] } },
       async start(payload) {

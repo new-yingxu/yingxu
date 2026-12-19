@@ -127,6 +127,78 @@ fn conflicts_skip_same_and_number_different_without_overwrite() {
     );
 }
 #[test]
+fn overwrite_policy_replaces_existing_only_when_selected() {
+    let f = Fixture::new(1);
+    f.engine
+        .update_settings(json!({"conflictPolicy":"overwrite"}))
+        .unwrap();
+    f.file("different.jpg", b"new");
+    f.file("same.jpg", b"same");
+    fs::write(f.targets[0].join("different.jpg"), b"old").unwrap();
+    fs::write(f.targets[0].join("same.jpg"), b"same").unwrap();
+    f.start();
+    let done = f.run();
+    assert_eq!(done.state, "success");
+    assert_eq!(done.targets[0].copied, 1);
+    assert_eq!(done.targets[0].skipped, 1);
+    assert_eq!(
+        fs::read(f.targets[0].join("different.jpg")).unwrap(),
+        b"new"
+    );
+    assert_eq!(fs::read(f.targets[0].join("same.jpg")).unwrap(), b"same");
+    assert_eq!(fs::read(f.source.join("different.jpg")).unwrap(), b"new");
+}
+
+#[test]
+fn skip_policy_keeps_existing_named_file() {
+    let f = Fixture::new(1);
+    f.engine
+        .update_settings(json!({"conflictPolicy":"skip"}))
+        .unwrap();
+    f.file("a.jpg", b"new");
+    fs::write(f.targets[0].join("a.jpg"), b"old").unwrap();
+    f.start();
+    let done = f.run();
+    assert_eq!(done.state, "success");
+    assert_eq!(done.targets[0].skipped, 1);
+    assert_eq!(done.targets[0].verified, 0);
+    assert_eq!(fs::read(f.targets[0].join("a.jpg")).unwrap(), b"old");
+    assert!(!f.targets[0].join("a (1).jpg").exists());
+}
+
+#[test]
+fn rename_policy_keeps_both_even_when_content_is_same() {
+    let f = Fixture::new(1);
+    f.engine
+        .update_settings(json!({"conflictPolicy":"rename"}))
+        .unwrap();
+    f.file("same.jpg", b"same");
+    fs::write(f.targets[0].join("same.jpg"), b"same").unwrap();
+    f.start();
+    let done = f.run();
+    assert_eq!(done.state, "success");
+    assert_eq!(done.targets[0].copied, 1);
+    assert_eq!(done.targets[0].skipped, 0);
+    assert_eq!(done.targets[0].verified, 1);
+    assert_eq!(
+        fs::read(f.targets[0].join("same (1).jpg")).unwrap(),
+        b"same"
+    );
+}
+
+#[test]
+fn invalid_conflict_policy_is_rejected() {
+    let f = Fixture::new(1);
+    assert_eq!(
+        f.engine
+            .update_settings(json!({"conflictPolicy":"bogus"}))
+            .unwrap_err()
+            .code,
+        "INVALID_CONFLICT_POLICY"
+    );
+}
+
+#[test]
 fn missing_source_is_not_fake_success() {
     let f = Fixture::new(1);
     f.file("a.jpg", b"a");

@@ -73,6 +73,7 @@ const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   INVALID_SETTING_RANGE: "设置数值超出允许范围，请调整后重试。",
   INVALID_SETTING_TYPE: "设置类型无效，请恢复默认值后重试。",
   INVALID_THEME: "主题设置无效，请恢复默认值后重试。",
+  INVALID_CONFLICT_POLICY: "同名文件策略无效，请重新选择。",
   NOT_FOUND: "找不到对应的素材，请重新扫描素材库。",
   MEDIA_NOT_FOUND: "找不到对应的素材，请重新扫描素材库。",
   INVALID_MEDIA_ID: "找不到对应的素材，请重新扫描素材库。",

@@ -422,6 +422,38 @@ impl SafeDir {
             Ok(())
         }
     }
+    /// 仅在用户明确选择「覆盖同名文件」时使用：把已校验的临时文件原子替换到目标路径。
+    pub fn replace(&self, from: &Path, to: &Path) -> CoreResult<()> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            let (a, x) = self.parent(from, false)?;
+            let (b, y) = self.parent(to, true)?;
+            let rc =
+                unsafe { libc::renameat(a.as_raw_fd(), x.as_ptr(), b.as_raw_fd(), y.as_ptr()) };
+            if rc != 0 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            a.sync_all()?;
+            b.sync_all()?;
+            Ok(())
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            unsafe extern "system" {
+                fn MoveFileExW(a: *const u16, b: *const u16, flags: u32) -> i32;
+            }
+            let a = self.checked_path(from, false)?;
+            let b = self.checked_path(to, true)?;
+            let a: Vec<_> = a.as_os_str().encode_wide().chain(Some(0)).collect();
+            let b: Vec<_> = b.as_os_str().encode_wide().chain(Some(0)).collect();
+            if unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), 1) } == 0 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            Ok(())
+        }
+    }
     pub fn cleanup_temp(&self, path: &Path, identity: &str) {
         if self
             .read(path)
@@ -638,6 +670,28 @@ fn numbered(path: &Path, n: usize) -> PathBuf {
     path.with_file_name(format!("{stem} ({n}){ext}"))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ConflictPolicy {
+    /// 内容相同跳过；不同内容自动添加序号，不覆盖已有文件。
+    #[default]
+    Smart,
+    /// 同名文件直接替换为新副本（仅用于用户显式选择的设置）。
+    Overwrite,
+    /// 已有同名文件时跳过，不覆盖。
+    Skip,
+    /// 存在同名文件时始终自动加序号，保留两份。
+    Rename,
+}
+impl ConflictPolicy {
+    pub fn from_setting(value: Option<&str>) -> Self {
+        match value {
+            Some("overwrite") => Self::Overwrite,
+            Some("skip") => Self::Skip,
+            Some("rename") => Self::Rename,
+            _ => Self::Smart,
+        }
+    }
+}
 pub struct CopySpec<'a> {
     pub source: &'a SafeDir,
     pub relative: &'a Path,
@@ -646,6 +700,7 @@ pub struct CopySpec<'a> {
     pub output: &'a Path,
     pub verify: bool,
     pub expected_digest: Option<&'a str>,
+    pub conflict: ConflictPolicy,
 }
 pub struct CopyProgress {
     pub bytes: u64,
@@ -672,12 +727,61 @@ pub fn copy_checked(
             output,
             verify,
             expected_digest,
+            conflict: ConflictPolicy::Smart,
         },
         check,
         &mut |_, _| Ok(()),
         &mut |_| Ok(()),
     )
 }
+fn existing_matches(
+    candidate: &Path,
+    existing: &mut std::fs::File,
+    digest: &str,
+    check: &mut impl FnMut() -> CoreResult<()>,
+) -> CoreResult<bool> {
+    let before = fingerprint(&existing.metadata()?);
+    let same = hash(existing, check)? == digest;
+    if before != fingerprint(&existing.metadata()?) {
+        return Err(CoreError::new("TARGET_CHANGED", candidate.display()));
+    }
+    Ok(same)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn commit_copy(
+    target: &SafeDir,
+    temp: &Path,
+    candidate: &Path,
+    digest: &str,
+    copied: u64,
+    total: u64,
+    verify: bool,
+    check: &mut impl FnMut() -> CoreResult<()>,
+    progress: &mut impl FnMut(CopyProgress) -> CoreResult<()>,
+) -> CoreResult<Option<CopyResult>> {
+    progress(CopyProgress {
+        bytes: copied,
+        total,
+        phase: "committing",
+    })?;
+    match target.commit(temp, candidate) {
+        Ok(()) => {
+            if verify && hash_at(target, candidate, check)? != digest {
+                return Err(CoreError::new("CHECKSUM_MISMATCH", candidate.display()));
+            }
+            Ok(Some(CopyResult {
+                output: target.path.join(candidate),
+                sha256: digest.to_owned(),
+                skipped: false,
+                verified: verify,
+            }))
+        }
+        Err(e) if e.code == "IO_ALREADY_EXISTS" => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 pub fn copy_observed(
     spec: CopySpec<'_>,
     check: &mut impl FnMut() -> CoreResult<()>,
@@ -692,6 +796,7 @@ pub fn copy_observed(
         output,
         verify,
         expected_digest,
+        conflict,
     } = spec;
     check()?;
     let mut input = source.read(relative)?;
@@ -750,59 +855,143 @@ pub fn copy_observed(
         if verify && hash_at(target, &temp, check)? != digest {
             return Err(CoreError::new("CHECKSUM_MISMATCH", output.display()));
         }
-        for n in 0..10000 {
-            check()?;
-            let candidate = numbered(output, n);
-            match target.read(&candidate) {
-                Ok(mut existing) => {
-                    let before = fingerprint(&existing.metadata()?);
-                    let same = hash(&mut existing, check)? == digest;
-                    if before != fingerprint(&existing.metadata()?) {
-                        return Err(CoreError::new("TARGET_CHANGED", candidate.display()));
+        match conflict {
+            ConflictPolicy::Smart => {
+                for n in 0..10000 {
+                    check()?;
+                    let candidate = numbered(output, n);
+                    match target.read(&candidate) {
+                        Ok(mut existing) => {
+                            if existing_matches(&candidate, &mut existing, &digest, check)? {
+                                return Ok(CopyResult {
+                                    output: target.path.join(candidate),
+                                    sha256: digest,
+                                    skipped: true,
+                                    verified: true,
+                                });
+                            }
+                            continue;
+                        }
+                        Err(e) if e.code != "IO_NOT_FOUND" => return Err(e),
+                        Err(_) => {}
                     }
-                    if same {
-                        return Ok(CopyResult {
-                            output: target.path.join(candidate),
+                    if let Some(done) = commit_copy(
+                        target,
+                        &temp,
+                        &candidate,
+                        &digest,
+                        copied,
+                        expected.bytes,
+                        verify,
+                        check,
+                        progress,
+                    )? {
+                        return Ok(done);
+                    }
+                }
+                Err(CoreError::new("TOO_MANY_CONFLICTS", output.display()))
+            }
+            ConflictPolicy::Rename => {
+                for n in 1..10000 {
+                    check()?;
+                    let candidate = numbered(output, n);
+                    match target.read(&candidate) {
+                        Ok(_) => continue,
+                        Err(e) if e.code != "IO_NOT_FOUND" => return Err(e),
+                        Err(_) => {}
+                    }
+                    if let Some(done) = commit_copy(
+                        target,
+                        &temp,
+                        &candidate,
+                        &digest,
+                        copied,
+                        expected.bytes,
+                        verify,
+                        check,
+                        progress,
+                    )? {
+                        return Ok(done);
+                    }
+                }
+                Err(CoreError::new("TOO_MANY_CONFLICTS", output.display()))
+            }
+            ConflictPolicy::Skip => {
+                check()?;
+                match target.read(output) {
+                    Ok(mut existing) => {
+                        let same = existing_matches(output, &mut existing, &digest, check)?;
+                        Ok(CopyResult {
+                            output: target.path.join(output),
                             sha256: digest,
                             skipped: true,
-                            verified: true,
-                        });
+                            verified: same,
+                        })
                     }
-                    continue;
-                }
-                Err(e) => {
-                    if e.code != "IO_NOT_FOUND" {
-                        return Err(e);
-                    }
+                    Err(e) if e.code != "IO_NOT_FOUND" => Err(e),
+                    Err(_) => match commit_copy(
+                        target,
+                        &temp,
+                        output,
+                        &digest,
+                        copied,
+                        expected.bytes,
+                        verify,
+                        check,
+                        progress,
+                    )? {
+                        Some(done) => Ok(done),
+                        None => Err(CoreError::new("TARGET_CHANGED", output.display())),
+                    },
                 }
             }
-            // Atomic no-clobber commit closes the existence-check race.
-            progress(CopyProgress {
-                bytes: copied,
-                total: expected.bytes,
-                phase: "committing",
-            })?;
-            match target.commit(&temp, &candidate) {
-                Ok(()) => {
-                    if verify && hash_at(target, &candidate, check)? != digest {
-                        return Err(CoreError::new("CHECKSUM_MISMATCH", candidate.display()));
+            ConflictPolicy::Overwrite => {
+                check()?;
+                match target.read(output) {
+                    Ok(mut existing) => {
+                        let same = existing_matches(output, &mut existing, &digest, check)?;
+                        if same {
+                            return Ok(CopyResult {
+                                output: target.path.join(output),
+                                sha256: digest,
+                                skipped: true,
+                                verified: true,
+                            });
+                        }
+                        progress(CopyProgress {
+                            bytes: copied,
+                            total: expected.bytes,
+                            phase: "committing",
+                        })?;
+                        target.replace(&temp, output)?;
+                        if verify && hash_at(target, output, check)? != digest {
+                            return Err(CoreError::new("CHECKSUM_MISMATCH", output.display()));
+                        }
+                        Ok(CopyResult {
+                            output: target.path.join(output),
+                            sha256: digest,
+                            skipped: false,
+                            verified: verify,
+                        })
                     }
-                    return Ok(CopyResult {
-                        output: target.path.join(candidate),
-                        sha256: digest,
-                        skipped: false,
-                        verified: verify,
-                    });
-                }
-                Err(e) => {
-                    if e.code == "IO_ALREADY_EXISTS" {
-                        continue;
-                    }
-                    return Err(e);
+                    Err(e) if e.code != "IO_NOT_FOUND" => Err(e),
+                    Err(_) => match commit_copy(
+                        target,
+                        &temp,
+                        output,
+                        &digest,
+                        copied,
+                        expected.bytes,
+                        verify,
+                        check,
+                        progress,
+                    )? {
+                        Some(done) => Ok(done),
+                        None => Err(CoreError::new("TARGET_CHANGED", output.display())),
+                    },
                 }
             }
         }
-        Err(CoreError::new("TOO_MANY_CONFLICTS", output.display()))
     })();
     target.cleanup_temp(&temp, &temp_identity);
     result

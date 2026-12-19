@@ -106,9 +106,10 @@ fn delivery_writes_verified_manifest_and_repeat_is_idempotent() {
     let base = f
         .output
         .join(j.options["packageDirectory"].as_str().unwrap());
-    let archive = f
-        .output
-        .join(format!("{}.zip", j.options["packageDirectory"].as_str().unwrap()));
+    let archive = f.output.join(format!(
+        "{}.zip",
+        j.options["packageDirectory"].as_str().unwrap()
+    ));
     assert!(archive.is_file(), "交付包应输出为 zip 压缩包");
     assert!(!base.exists(), "压缩完成后不应保留中间目录");
     let mut zip = zip::ZipArchive::new(fs::File::open(&archive).unwrap()).unwrap();
@@ -125,7 +126,10 @@ fn delivery_writes_verified_manifest_and_repeat_is_idempotent() {
     let entry_file = manifest["entries"][0]["file"].as_str().unwrap().to_string();
     assert!(entry_file.starts_with("files/"));
     let mut copied = Vec::new();
-    zip.by_name(&entry_file).unwrap().read_to_end(&mut copied).unwrap();
+    zip.by_name(&entry_file)
+        .unwrap()
+        .read_to_end(&mut copied)
+        .unwrap();
     assert_eq!(copied, b"test photo bytes");
     let mut sheet = String::new();
     zip.by_name("contact-sheet.html")
