@@ -70,6 +70,8 @@ export interface AppSettings {
   similarity: number;
   maxUploadMbps: number;
   conflictPolicy: ConflictPolicy;
+  allowUpload: boolean;
+  allowCloudModel: boolean;
 }
 export type AgentMatch =
   | { kind: "media"; media: MediaFile }

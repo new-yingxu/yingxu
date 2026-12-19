@@ -684,7 +684,7 @@ impl Worker {
     }
 }
 pub fn default_settings() -> Value {
-    json!({"theme":"light","startOnLogin":true,"backgroundOnClose":true,"verify":true,"autoAnalyze":true,"similarity":88,"maxUploadMbps":0,"conflictPolicy":"smart"})
+    json!({"theme":"light","startOnLogin":true,"backgroundOnClose":true,"verify":true,"autoAnalyze":true,"similarity":88,"maxUploadMbps":0,"conflictPolicy":"smart","allowUpload":true,"allowCloudModel":true})
 }
 
 trait FileName {

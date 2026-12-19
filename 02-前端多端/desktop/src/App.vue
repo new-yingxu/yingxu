@@ -90,7 +90,6 @@ import {
   HardDrive,
   Image,
   LayoutDashboard,
-  LockKeyhole,
   Moon,
   Play,
   Plus,
@@ -292,6 +291,11 @@ function canFillNamingField(field: NamingField) {
 
 async function setNamingRecognition(enabled: boolean) {
   if (enabled && namingBusy.value) return;
+  if (enabled && !settings.allowCloudModel) {
+    namingEnabled.value = false;
+    say("请先在偏好设置 → 隐私与安全中勾选「允许云端模型」。");
+    return;
+  }
   const run = ++namingRun;
   namingEnabled.value = enabled;
   if (!enabled) {
@@ -440,6 +444,8 @@ const settings = reactive<AppSettings>({
   similarity: 88,
   maxUploadMbps: 0,
   conflictPolicy: "smart",
+  allowUpload: true,
+  allowCloudModel: true,
 });
 const conflictPolicyOptions: { value: AppSettings["conflictPolicy"]; label: string; detail: string }[] = [
   { value: "smart", label: "智能处理（推荐）", detail: "内容相同跳过；不同内容自动添加序号，不覆盖已有文件" },
@@ -1220,6 +1226,10 @@ async function loadPreviousPage() {
 const baiduUploadingId = ref("");
 async function queueBaidu(file: MediaFile) {
   if (!api.netdisk || !canUseBaidu.value || baiduUploadingId.value) return;
+  if (!settings.allowUpload) {
+    say("请先在偏好设置 → 隐私与安全中勾选「允许上传」。");
+    return;
+  }
   baiduUploadingId.value = file.id;
   say(`正在上传“${file.name}”到百度网盘…`);
   try {
@@ -1280,6 +1290,10 @@ async function stageSource() {
 async function askAgent() {
   const text = agentInput.value.trim();
   if (!text) return;
+  if (!settings.allowCloudModel) {
+    say("请先在偏好设置 → 隐私与安全中勾选「允许云端模型」。");
+    return;
+  }
   // 上一轮仍在等待模型或确认时不要吞掉这次发送：既不追加无回复的气泡，也保留输入内容。
   if (agentThinking.value || modelConsentRef.value?.isBusy()) return;
   if (activeAgentConversation.value?.unresolved) {
@@ -2558,7 +2572,8 @@ function baiduTaskStateLabel(state: string) {
                       ><button
                         v-if="canUseBaidu"
                         class="text-button"
-                        :disabled="!!baiduUploadingId"
+                        :disabled="!!baiduUploadingId || !settings.allowUpload"
+                        :title="!settings.allowUpload ? '请先在偏好设置 → 隐私与安全中勾选「允许上传」' : ''"
                         @click="queueBaidu(file)"
                       >
                         {{
@@ -3440,7 +3455,7 @@ function baiduTaskStateLabel(state: string) {
                       <h3>百度网盘</h3>
                     </div>
                   </div>
-                  <NetdiskPanel v-if="api.netdisk" :api="api.netdisk" />
+                  <NetdiskPanel v-if="api.netdisk" :api="api.netdisk" :allow-upload="settings.allowUpload" />
                   <p v-else>浏览器演示不连接真实网盘。请在原生应用查看本机资质、授权与上传队列。</p>
                 </section>
                 <section id="updates" class="panel settings-section update-section">
@@ -3501,10 +3516,43 @@ function baiduTaskStateLabel(state: string) {
                       <h3>隐私与安全</h3>
                     </div>
                   </div>
-                  <div class="consent-box">
-                    <LockKeyhole :size="17" /><span
-                      >上传与文件操作需确认。云模型接收查询和必要的脱敏摘要。</span
-                    >
+                  <div class="privacy-options">
+                    <label class="privacy-check">
+                      <input
+                        type="checkbox"
+                        :checked="settings.allowUpload"
+                        @change="
+                          updateSetting(
+                            'allowUpload',
+                            ($event.target as HTMLInputElement).checked,
+                          )
+                        "
+                      />
+                      <span
+                        ><b>允许上传</b
+                        ><small
+                          >允许把已校验的素材上传到已授权的个人网盘；每次上传前仍需确认。</small
+                        ></span
+                      >
+                    </label>
+                    <label class="privacy-check">
+                      <input
+                        type="checkbox"
+                        :checked="settings.allowCloudModel"
+                        @change="
+                          updateSetting(
+                            'allowCloudModel',
+                            ($event.target as HTMLInputElement).checked,
+                          )
+                        "
+                      />
+                      <span
+                        ><b>允许云端模型</b
+                        ><small
+                          >允许把查询与必要的脱敏摘要发送给已配置的云端模型；每次发送前仍需确认。</small
+                        ></span
+                      >
+                    </label>
                   </div>
                 </section>
               </div>
