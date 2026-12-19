@@ -4,9 +4,9 @@ import { createModelConsent, executeModelSend } from '../evidence/model-consent-
 
 const configured = {
   configured: true,
-  provider: 'ollama',
-  model: 'qwen2.5:7b',
-  region: 'local',
+  provider: 'deepseek',
+  model: 'deepseek-flash',
+  region: 'global',
   requiresExplicitConsent: true,
   executionAuthorized: false,
 }

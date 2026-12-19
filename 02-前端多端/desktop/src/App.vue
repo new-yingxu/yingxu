@@ -5,7 +5,6 @@ import ScanSummary from "./components/ScanSummary.vue";
 import NetdiskPanel from "./components/NetdiskPanel.vue";
 import ModelConsent from "./components/ModelConsent.vue";
 import AgentLocalFileActions from "./components/AgentLocalFileActions.vue";
-import OllamaOnboarding from "./components/OllamaOnboarding.vue";
 import CloudModelSettings from "./components/CloudModelSettings.vue";
 import TrayAgentPanel from "./components/TrayAgentPanel.vue";
 import AgentActionCard from "./components/AgentActionCard.vue";
@@ -244,7 +243,7 @@ const indexScan = ref<IndexResult|null>(null);
 const removeSourceAfterCopy = ref(false);
 type NamingField = "date" | "device" | "kind" | "location" | "event";
 type NamingHints = Partial<Record<NamingField, string | null>> & { clues: string[] };
-type NamingModel = { configured: boolean; provider: "ollama" | "deepseek" | "dashscope"; model: string };
+type NamingModel = { configured: boolean; provider: "deepseek" | "dashscope"; model: string };
 const namingEnabled = ref(false);
 const namingBusy = ref(false);
 const namingModelChecking = ref(false);
@@ -339,18 +338,16 @@ async function setNamingRecognition(enabled: boolean) {
           : "没有可发送给 AI 的命名线索。",
       );
     } else {
-      if (model.provider !== "ollama") {
-        const accepted = await requestConfirmation({
-          title: "发送命名线索",
-          description: "仅发送以下名称线索，不发送文件内容、完整路径或坐标。",
-          rows: [{ label: "模型", value: model.model }, { label: "线索", value: clues.join("\n") }],
-          confirmLabel: "识别",
-        });
-        if (run !== namingRun) return;
-        if (!accepted) {
-          namingEnabled.value = false;
-          return;
-        }
+      const accepted = await requestConfirmation({
+        title: "发送命名线索",
+        description: "仅发送以下名称线索，不发送文件内容、完整路径或坐标。",
+        rows: [{ label: "模型", value: model.model }, { label: "线索", value: clues.join("\n") }],
+        confirmLabel: "识别",
+      });
+      if (run !== namingRun) return;
+      if (!accepted) {
+        namingEnabled.value = false;
+        return;
       }
       const suggestions = await invoke<Partial<Record<"location" | "event", string>>>("backup_naming_suggest", {
         payload: { provider: model.provider, model: model.model, fields, clues },
@@ -404,7 +401,6 @@ const backupNamingFields = computed(() => {
 const backupTask = ref<ArchiveTask | null>(null);
 const agentInput = ref("");
 const agentModelConfig = ref<ModelProviderConfig | null>(null);
-const agentLocalModels = ref<string[]>([]);
 const agentSelectedModel = ref("");
 const agentModelBusy = ref(false);
 const agentActionBusy = ref(false);
@@ -435,7 +431,7 @@ const agentThinking = ref(false);
 const activeAgentConversation = computed(() => agentConversations.value.find((item) => item.id === activeAgentConversationId.value) ?? null);
 const agentModelValue = computed(() => agentModelSelection(agentModelConfig.value));
 const agentModelLabel = computed(() => agentModelDisplayLabel(agentModelConfig.value));
-const agentCanSend = computed(() => !activeAgentConversation.value?.unresolved && canSendAgent(agentModelConfig.value, agentSelectedModel.value, agentLocalModels.value));
+const agentCanSend = computed(() => !activeAgentConversation.value?.unresolved && canSendAgent(agentModelConfig.value, agentSelectedModel.value));
 const latestAgentMatches = computed(() => {
   for (let index = agentMessages.value.length - 1; index >= 0; index -= 1) {
     const message = agentMessages.value[index];
@@ -1301,11 +1297,11 @@ async function askAgent() {
   if (!activeAgentConversationId.value) createAgentConversation();
   if (api.model) {
     if (!agentCanSend.value) {
-      say("请选择已安装的本机模型，或在偏好设置 → Agent 与模型中配置并启用云端模型。");
+      say("请先在偏好设置 → Agent 与模型中配置并启用云端模型。");
       return;
     }
     if (!modelConsentRef.value) {
-      showError(new Error("本机模型确认界面尚未就绪，请稍后重试"));
+      showError(new Error("模型确认界面尚未就绪，请稍后重试"));
       return;
     }
     agentMessages.value.push({ role: "user", text });
@@ -1348,39 +1344,9 @@ async function refreshAgentModelChoices() {
   try {
     const config = await providerConfig.status();
     agentModelConfig.value = config;
-    try {
-      const catalog = await api.model?.listLocalModels();
-      agentLocalModels.value = catalog?.models ?? [];
-    } catch {
-      agentLocalModels.value = [];
-    }
-    agentSelectedModel.value = config.configured && config.provider !== "ollama"
-      ? agentModelValue.value
-      : agentLocalModels.value.includes(config.localModel || config.model)
-        ? `local:${config.localModel || config.model}`
-        : "";
+    agentSelectedModel.value = config.configured ? agentModelValue.value : "";
   } catch {
     say("读取模型配置失败，请稍后重试。");
-  } finally {
-    agentModelBusy.value = false;
-  }
-}
-
-async function selectAgentModel() {
-  const providerConfig = api.modelProviderConfig;
-  if (!providerConfig || agentModelBusy.value || !agentSelectedModel.value) return;
-  agentModelBusy.value = true;
-  try {
-    if (agentSelectedModel.value.startsWith("cloud:")) {
-      agentModelConfig.value = await providerConfig.activateCloudModel();
-    } else if (agentSelectedModel.value.startsWith("local:")) {
-      const model = agentSelectedModel.value.slice("local:".length);
-      if (model) agentModelConfig.value = await providerConfig.selectLocalModel(model);
-    }
-    agentSelectedModel.value = agentModelValue.value;
-  } catch (error) {
-    agentSelectedModel.value = agentModelValue.value;
-    say(errorText(error, "切换模型失败，请在偏好设置 → Agent 与模型中检查模型配置。"));
   } finally {
     agentModelBusy.value = false;
   }
@@ -3011,22 +2977,12 @@ function baiduTaskStateLabel(state: string) {
                     v-if="api.modelProviderConfig"
                     v-model="agentSelectedModel"
                     class="agent-composer-model"
-                    aria-label="切换 Agent 模型"
-                    :disabled="agentModelBusy || !agentModelConfig"
-                    @change="selectAgentModel"
+                    aria-label="当前 Agent 模型"
+                    :disabled="true"
                   >
                     <option v-if="!agentModelConfig" value="">{{ agentModelBusy ? '读取模型…' : '选择模型' }}</option>
-                    <option v-else-if="!agentSelectedModel" value="" disabled>选择已安装的本机模型或配置云端模型</option>
-                    <option v-else-if="agentModelConfig.configured && agentModelConfig.provider !== 'ollama'" :value="agentModelValue">{{ agentModelBusy ? '切换中…' : agentModelLabel }}</option>
-                    <option
-                      v-if="agentModelConfig?.cloudKeyStored && !(agentModelConfig.configured && agentModelConfig.provider !== 'ollama')"
-                      :value="`cloud:${agentModelConfig.cloudProvider || agentModelConfig.provider}:${agentModelConfig.cloudModel || agentModelConfig.model}`"
-                    >
-                      云端 · {{ (agentModelConfig.cloudProvider || agentModelConfig.provider) === 'deepseek' ? 'DeepSeek' : '通义千问' }} · {{ agentModelConfig.cloudModel || agentModelConfig.model }}
-                    </option>
-                    <option v-for="model in agentLocalModels" :key="model" :value="`local:${model}`">
-                      本机 · {{ model }}
-                    </option>
+                    <option v-else-if="!agentModelConfig.configured" value="">未配置云端模型</option>
+                    <option v-else :value="agentModelValue">{{ agentModelLabel }}</option>
                   </select>
                   <button class="primary-button" type="submit" :disabled="!agentCanSend || agentThinking || modelConsentRef?.isBusy()">
                     <Send :size="15" />{{ agentThinking ? '思考中…' : '发送' }}
@@ -3436,12 +3392,11 @@ function baiduTaskStateLabel(state: string) {
                   <div class="panel-heading agent-model-heading">
                     <div>
                       <h3>Agent 与模型</h3>
-                      <p>配置云端模型与本机 Ollama 模型，以及本机文件操作；密钥仅保存在本机凭据文件，云端请求发送前仍需逐次确认。</p>
+                      <p>配置云端模型与本机文件操作；密钥仅保存在本机凭据文件，云端请求发送前仍需逐次确认。</p>
                     </div>
                   </div>
                   <div class="agent-model-stack">
                     <CloudModelSettings :service="api.modelProviderConfig" @updated="refreshAgentModelChoices" />
-                    <OllamaOnboarding :service="api.model" :provider-config="api.modelProviderConfig" />
                     <AgentLocalFileActions
                       v-if="api.fileActions"
                       :service="api.fileActions"

@@ -53,12 +53,9 @@ def main() -> None:
         if not isinstance(profile, dict) or set(profile) - {"provider", "model", "apiKey"}:
             raise ValueError()
         provider, model = profile.get("provider"), profile.get("model")
-        if provider not in {"ollama", "dashscope", "deepseek"} or not isinstance(model, str):
+        if provider not in {"dashscope", "deepseek"} or not isinstance(model, str):
             raise ValueError()
-        if provider == "ollama":
-            if set(profile) != {"provider", "model"}:
-                raise ValueError()
-        elif set(profile) != {"provider", "model", "apiKey"} or not isinstance(profile["apiKey"], str):
+        if set(profile) != {"provider", "model", "apiKey"} or not isinstance(profile["apiKey"], str):
             raise ValueError()
     except (ValueError, TypeError, json.JSONDecodeError):
         raise SystemExit("desktop host startup profile is invalid") from None

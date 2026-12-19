@@ -1,29 +1,26 @@
 import type { ModelProviderConfig, NamePreset } from "./contracts";
 
 export function agentModelSelection(config: ModelProviderConfig | null): string {
-  if (!config) return "";
-  return config.configured && config.provider !== "ollama"
-    ? `cloud:${config.provider}:${config.model}`
-    : `local:${config.localModel || config.model}`;
+  if (!config?.configured) return "";
+  return `cloud:${config.provider}:${config.model}`;
 }
 
 export function agentModelDisplayLabel(config: ModelProviderConfig | null): string {
   if (!config) return "读取模型…";
-  if (config.configured && config.provider !== "ollama") {
+  if (config.configured) {
     return `云端 · ${config.provider === "deepseek" ? "DeepSeek" : "通义千问"} · ${config.model}`;
   }
-  return `本机 · ${config.localModel || config.model}`;
+  return "未配置云端模型";
 }
 
 export function canSendAgent(
   config: ModelProviderConfig | null,
   selectedModel = "",
-  installedLocalModels: readonly string[] = [],
 ): boolean {
-  if (config?.configured && config.provider !== "ollama") {
+  if (config?.configured) {
     return selectedModel === `cloud:${config.provider}:${config.model}`;
   }
-  return selectedModel.startsWith("local:") && installedLocalModels.includes(selectedModel.slice("local:".length));
+  return false;
 }
 
 export function presetDisplayName(preset: NamePreset, index: number, all: NamePreset[]): string {
@@ -220,8 +217,6 @@ const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   INVALID_MODEL_ACTION: "模型配置操作无效，请刷新后重试。",
   MODEL_CONSENT_REQUIRED: "请先确认本次发送内容。",
   MODEL_NOT_CONFIGURED: "尚未配置可用的模型，请先在偏好设置中完成配置。",
-  MODEL_NOT_INSTALLED: "本机模型尚未安装，请安装后重试。",
-  OLLAMA_UNAVAILABLE: "本机模型服务未运行，请启动后重试。",
   LOCAL_AGENT_SIDECAR_MISSING: "本机智能助手组件尚未安装，请重新安装应用。",
   LOCAL_AGENT_UNAVAILABLE: "本机智能助手服务暂不可用，请重启应用后再试。",
   LOCAL_AGENT_START_FAILED: "本机智能助手启动失败，请重启应用后再试。",

@@ -116,10 +116,6 @@ export function createTauriApi(options: Options = {}): AppApi {
     () => invoke<ModelStatus>("agent_local_status"),
     "本机 Agent 状态读取超时；可手动刷新，不会自动重发请求。",
   );
-  const readLocalAgentModels = dedupeInFlight(
-    () => invoke<{ available: boolean; models: string[] }>("agent_local_models"),
-    "本机模型列表读取超时；可手动刷新，不会自动重发请求。",
-  );
   const readModelProviderConfig = dedupeInFlight(
     () => invoke<ModelProviderConfig>("agent_model_provider_config", { action: "status" }),
     "模型配置读取超时；可手动刷新，不会自动重发请求。",
@@ -139,7 +135,6 @@ export function createTauriApi(options: Options = {}): AppApi {
   const localAgent = createLocalAgentService({
     transport: {
       status: readLocalAgentStatus,
-      listLocalModels: readLocalAgentModels,
       startTurn: (request: LocalTurnRequest) =>
         invoke<LocalTurnResponse>("agent_local_turn", { request }),
       submitResults: (sessionId: string, turnId: string, request: { continuationToken: string; results: LocalToolResult[]; useModel: true }) =>
@@ -403,7 +398,6 @@ export function createTauriApi(options: Options = {}): AppApi {
     model: localAgent.model,
     modelProviderConfig: {
       status: readModelProviderConfig,
-      selectLocalModel: (model) => invoke<ModelProviderConfig>("agent_model_provider_config", { action: "select_local_model", model }),
       activateCloudModel: () => invoke<ModelProviderConfig>("agent_model_provider_config", { action: "activate_cloud_model" }),
       save: (provider, model, apiKey) => invoke<ModelProviderConfig>("agent_model_provider_config", { action: "save", provider, model, apiKey }),
       remove: () => invoke<ModelProviderConfig>("agent_model_provider_config", { action: "remove" }),

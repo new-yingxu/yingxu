@@ -173,7 +173,6 @@ body{min-width:0}
 .copy-mode-row{display:flex;flex-direction:column;gap:4px;margin-top:4px}
 .copy-mode-hint{font-size:12px;line-height:1.5;color:var(--muted)}
 .agent-layout,.chat-panel{min-width:0}
-.chat-panel>.ollama-onboarding{width:100%;max-width:100%;max-height:min(36vh,380px);min-height:0;box-sizing:border-box;overflow:auto;flex:none}
 .restore-controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:stretch}
 .restore-controls>.select-field,.restore-controls>.primary-button{width:100%;min-width:0;min-height:44px;box-sizing:border-box}
 .auth-view-heading{display:grid;gap:6px;margin-bottom:4px}
@@ -196,7 +195,7 @@ body{min-width:0}
 .agent-settings-close{display:grid;place-items:center;width:36px;height:36px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--muted)}
 .agent-settings-body{height:auto;min-height:0;flex:1 1 auto;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;scrollbar-gutter:stable;padding:10px 16px;display:flex;flex-direction:column;gap:8px}
 .agent-settings-body .provider-settings{margin:0}
-.agent-settings-body .ollama-settings,.agent-settings-body .provider-settings,.agent-settings-body .local-file-actions{padding-block:8px;flex:0 0 auto}
+.agent-settings-body .provider-settings,.agent-settings-body .local-file-actions{padding-block:8px;flex:0 0 auto}
 @media(max-width:760px){.agent-aside,.chat-panel{min-height:0}.chat-panel>.chat-scroll{min-height:200px;max-height:none;overflow:visible}.native-home-cluster{width:100%}.native-metrics{gap:18px}.native-metrics span{min-width:88px}.native-home-actions>*{flex:1 1 180px}.agent-settings-modal{width:100%;max-height:calc(100dvh - 40px)}.agent-settings-modal-heading{padding:16px}.agent-settings-body{padding:14px}}
 .native-home-summary{display:block;padding:24px;margin-bottom:9px}
 .native-home-cluster{width:100%;max-width:none}

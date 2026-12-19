@@ -122,15 +122,8 @@ class ModelTools(unittest.TestCase):
         self.queue=[response(calls=[tool()])]
         with self.assertRaises(ModelUnavailable):generate_tool_answer(self.credential,'备份',MagicMock(side_effect=RuntimeError('tool failed')))
 
-    def test_local_fixed_transport_and_oversized_response(self):
-        local=credential_for_owner(json.dumps({'owner':{'provider':'ollama','model':'qwen2.5:7b'}}),'owner',allow_local=True)
-        transport=MagicMock();transport.open.return_value.__enter__.return_value.read.return_value=json.dumps(response('本地回答')).encode()
-        with patch('app.model_provider.build_opener',return_value=transport) as factory:
-            generate_tool_answer(local,'备份',MagicMock())
-        self.assertEqual(factory.call_args.args[0].proxies,{})
-        request=transport.open.call_args.args[0]
-        self.assertEqual(request.full_url,'http://127.0.0.1:11434/v1/chat/completions');self.assertNotIn('Authorization',request.headers)
-        transport.open.return_value.__enter__.return_value.read.return_value=b'x'*(MAX_RESPONSE+1)
+    def test_fixed_transport_and_oversized_response(self):
+        transport=MagicMock();transport.open.return_value.__enter__.return_value.read.return_value=b'x'*(MAX_RESPONSE+1)
         with patch('app.model_provider.build_opener',return_value=transport),self.assertRaises(ModelUnavailable):
             generate_tool_answer(self.credential,'备份',MagicMock())
 

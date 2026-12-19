@@ -125,7 +125,7 @@ export interface ConfiguredModelStatus {
   availability?: LocalAgentAvailability;
   cloudFallback?: false;
 }
-export type LocalAgentAvailability = "ready" | "configured" | "ollama_unavailable" | "model_not_installed" | "sidecar_unavailable";
+export type LocalAgentAvailability = "ready" | "configured" | "sidecar_unavailable";
 export interface DeliveryPackage {
   id: string;
   name: string;
@@ -336,24 +336,21 @@ export interface LocalFileActionService {
 export type ModelStatus = UnconfiguredModelStatus | ConfiguredModelStatus;
 export interface ModelService {
   status(): Promise<ModelStatus>;
-  listLocalModels(): Promise<{ available: boolean; models: string[] }>;
   ask(query: string, identity: { sessionId: string; turnId: string }, consent: { explicitConsent: true }): Promise<AgentReply>;
   /** Explicitly resumes the same persisted model turn. Never invoked as a retry fallback. */
   resume?(query: string, identity: { sessionId: string; turnId: string }, consent: { explicitConsent: true }): Promise<AgentReply>;
 }
 export interface ModelProviderConfig {
   configured: boolean;
-  provider: "ollama" | "dashscope" | "deepseek";
+  provider: "dashscope" | "deepseek";
   model: string;
   secretStorage: string;
   cloudKeyStored?: boolean;
-  localModel?: string;
   cloudProvider?: "dashscope" | "deepseek";
   cloudModel?: string;
 }
 export interface ModelProviderConfigService {
   status(): Promise<ModelProviderConfig>;
-  selectLocalModel(model: string): Promise<ModelProviderConfig>;
   activateCloudModel(): Promise<ModelProviderConfig>;
   save(provider: "dashscope" | "deepseek", model: string, apiKey: string): Promise<ModelProviderConfig>;
   remove(): Promise<ModelProviderConfig>;

@@ -27,7 +27,10 @@ class LocalAgentApp(unittest.TestCase):
         )
         self.client_env = patch.dict(os.environ, {"YINGXU_LOCAL_AGENT_MODE": "1"})
         self.client_env.start()
-        self.app = create_local_agent_app(settings=self.settings, token=self.token)
+        self.app = create_local_agent_app(
+            settings=self.settings, token=self.token,
+            provider_profile={"provider": "deepseek", "model": "deepseek-flash", "apiKey": "synthetic-provider-key"},
+        )
         self.client = TestClient(self.app)
         self.client.__enter__()
         self.headers = {"Authorization": "Bearer " + self.token}
@@ -63,23 +66,17 @@ class LocalAgentApp(unittest.TestCase):
     def test_local_status_is_authenticated_and_never_offers_cloud_fallback(self):
         unauthorized = self.client.get("/v1/agent/local-status")
         self.assertEqual(unauthorized.status_code, 401)
-        with patch("app.model_provider.local_ollama_model_state", return_value="ready") as probe:
-            response = self.client.get("/v1/agent/local-status", headers=self.headers)
+        response = self.client.get("/v1/agent/local-status", headers=self.headers)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {
-            "configured": True, "provider": "ollama", "model": "qwen2.5:7b", "region": "local",
-            "availability": "ready", "requiresExplicitConsent": True,
+            "configured": True, "provider": "deepseek", "model": "deepseek-flash", "region": "global",
+            "availability": "configured", "requiresExplicitConsent": True,
             "executionAuthorized": False, "cloudFallback": False,
         })
-        probe.assert_called_once()
-        with patch("app.model_provider.local_ollama_model_state", return_value="model_not_installed"):
-            missing = self.client.get("/v1/agent/local-status", headers=self.headers)
-        self.assertFalse(missing.json()["configured"])
-        self.assertEqual(missing.json()["availability"], "model_not_installed")
 
     def test_naming_suggestions_require_auth_and_only_return_requested_fields(self):
         endpoint = "/v1/agent/naming-suggestions"
-        payload = {"provider": "ollama", "model": "qwen2.5:7b",
+        payload = {"provider": "deepseek", "model": "deepseek-flash",
                    "clues": ["杭州春游"], "fields": ["event"]}
         self.assertEqual(self.client.post(endpoint, json=payload).status_code, 401)
         with patch("app.model_provider._tool_provider_request") as provider:
@@ -94,19 +91,7 @@ class LocalAgentApp(unittest.TestCase):
             self.assertEqual(response.status_code, 409)
             provider.assert_not_called()
 
-    def test_local_model_catalog_is_authenticated_bounded_and_pathless(self):
-        unauthorized = self.client.get("/v1/agent/local-models")
-        self.assertEqual(unauthorized.status_code, 401)
-        with patch("app.model_provider.local_ollama_models", return_value=["qwen2.5:7b", "llama3.1:8b"]) as probe:
-            response = self.client.get("/v1/agent/local-models", headers=self.headers)
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json(), {"available": True, "models": ["qwen2.5:7b", "llama3.1:8b"]})
-        probe.assert_called_once_with()
-        with patch("app.model_provider.local_ollama_models", return_value=None):
-            unavailable = self.client.get("/v1/agent/local-models", headers=self.headers)
-        self.assertEqual(unavailable.json(), {"available": False, "models": []})
-
-    def test_desktop_byok_status_is_ready_without_ollama_or_cloud_account(self):
+    def test_desktop_byok_status_is_ready_without_cloud_account(self):
         from app.local_agent_app import _local_settings
         env = {
             "YINGXU_LOCAL_AGENT_MODE": "1",
@@ -116,15 +101,14 @@ class LocalAgentApp(unittest.TestCase):
         }
         with patch.dict(os.environ, env):
             resolved, _ = _local_settings(self.settings, self.token)
-            credential = credential_for_owner(resolved.model_owner_credentials, LOCAL_OWNER, allow_local=True)
+            credential = credential_for_owner(resolved.model_owner_credentials, LOCAL_OWNER)
             self.assertEqual((credential.provider, credential.model, credential.region), ("deepseek", "deepseek-flash", "global"))
             self.assertIsNone(resolved.cloudbase_env_id)
             self.assertIsNone(resolved.cloudbase_api_key)
             self.assertNotIn("synthetic-provider-key", repr(credential))
             app = create_local_agent_app(settings=self.settings, token=self.token)
-            with patch("app.model_provider.local_ollama_model_state", side_effect=AssertionError("must not probe Ollama")):
-                with TestClient(app) as client:
-                    response = client.get("/v1/agent/local-status", headers={"Authorization": "Bearer " + self.token})
+            with TestClient(app) as client:
+                response = client.get("/v1/agent/local-status", headers={"Authorization": "Bearer " + self.token})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {
             "configured": True, "provider": "deepseek", "model": "deepseek-flash", "region": "global",
@@ -258,7 +242,7 @@ class LocalAgentApp(unittest.TestCase):
                 from app.local_agent_app import _local_settings
                 _local_settings(self.settings, "short")
 
-    def test_packaged_sidecar_uses_only_local_sqlite_ollama_and_host_key(self):
+    def test_packaged_sidecar_uses_only_local_sqlite_and_host_key(self):
         private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         pem = private.private_bytes(
             serialization.Encoding.PEM,
@@ -276,7 +260,9 @@ class LocalAgentApp(unittest.TestCase):
         env = {
             "YINGXU_LOCAL_AGENT_MODE": "1",
             "YINGXU_LOCAL_AGENT_DATABASE_URL": "sqlite:///" + self.temp.name + "/packaged.sqlite",
-            "YINGXU_LOCAL_AGENT_MODEL": "qwen2.5:7b",
+            "YINGXU_LOCAL_AGENT_PROVIDER": "deepseek",
+            "YINGXU_LOCAL_AGENT_MODEL": "deepseek-flash",
+            "YINGXU_LOCAL_AGENT_PROVIDER_KEY": "synthetic-local-key",
             "YINGXU_LOCAL_AGENT_SIGNING_KEY": pem,
             "YINGXU_LOCAL_AGENT_KEY_ID": "desktop-key-1",
         }
@@ -285,7 +271,7 @@ class LocalAgentApp(unittest.TestCase):
             app = create_local_agent_app(settings=production, token=self.token)
             with TestClient(app) as packaged_client:
                 health = packaged_client.get("/healthz")
-        credential = credential_for_owner(resolved.model_owner_credentials, LOCAL_OWNER, allow_local=True)
+        credential = credential_for_owner(resolved.model_owner_credentials, LOCAL_OWNER)
         self.assertEqual(resolved.database_url, env["YINGXU_LOCAL_AGENT_DATABASE_URL"])
         self.assertEqual(resolved.app_env, "development")
         self.assertEqual(resolved.session_private_key, pem)
@@ -293,7 +279,7 @@ class LocalAgentApp(unittest.TestCase):
         self.assertIsNone(resolved.cloudbase_env_id)
         self.assertIsNone(resolved.cloudbase_api_key)
         self.assertNotIn("cloud-model-secret", resolved.model_owner_credentials)
-        self.assertEqual((credential.provider, credential.model), ("ollama", "qwen2.5:7b"))
+        self.assertEqual((credential.provider, credential.model), ("deepseek", "deepseek-flash"))
         self.assertEqual(token, self.token)
         self.assertEqual(resolved.configuration_errors(), [])
         self.assertEqual(health.status_code, 200)

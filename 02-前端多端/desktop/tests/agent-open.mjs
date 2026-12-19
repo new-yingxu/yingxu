@@ -21,12 +21,12 @@ const results = [];
 
 const modelStatus = {
   configured: true,
-  provider: "ollama",
-  model: "qwen2.5:7b",
-  region: "local",
+  provider: "deepseek",
+  model: "deepseek-flash",
+  region: "global",
   requiresExplicitConsent: true,
   executionAuthorized: false,
-  availability: "ready",
+  availability: "configured",
   cloudFallback: false,
 };
 const iso = (ms) => new Date(ms).toISOString();

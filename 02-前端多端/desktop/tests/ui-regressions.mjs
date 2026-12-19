@@ -5,11 +5,10 @@ import { agentModelDisplayLabel, agentModelSelection, canSendAgent, friendlyUiEr
 const cloudConfig = { configured: true, provider: "deepseek", model: "deepseek-chat", secretStorage: "os_keychain" };
 assert.equal(agentModelDisplayLabel(cloudConfig), "云端 · DeepSeek · deepseek-chat");
 assert.equal(canSendAgent(cloudConfig, "cloud:deepseek:deepseek-chat"), true, "Agent can send through the explicitly selected configured cloud provider");
-assert.equal(canSendAgent(cloudConfig, "local:qwen3:14b", ["qwen3:14b"]), false, "the cloud provider must not be used when a different model is selected");
-const localConfig = { configured: false, provider: "ollama", model: "qwen2.5:7b", localModel: "qwen3:14b", secretStorage: "os_keychain" };
-assert.equal(agentModelSelection(localConfig), "local:qwen3:14b");
-assert.equal(canSendAgent(localConfig, "local:qwen3:14b", ["qwen3:14b"]), true, "an installed local model can send even though Ollama is not a cloud provider config");
-assert.equal(canSendAgent(localConfig, "local:qwen3:14b", []), false, "missing local models keep Send disabled");
+assert.equal(canSendAgent(cloudConfig, "cloud:dashscope:qwen-plus"), false, "a different model selection keeps Send disabled");
+const unconfiguredConfig = { configured: false, provider: "deepseek", model: "deepseek-flash", secretStorage: "local_file" };
+assert.equal(agentModelSelection(unconfiguredConfig), "");
+assert.equal(canSendAgent(unconfiguredConfig, ""), false, "unconfigured cloud model keeps Send disabled");
 assert.match(await readFile(new URL("../src/App.vue", import.meta.url), "utf8"), /if \(!agentCanSend\.value\)[\s\S]*?return;[\s\S]*?modelConsentRef\.value\.submit\(text\)/);
 
 assert.equal(friendlyUiError(Object.assign(new Error("已取消目录选择"), { code: "USER_CANCELLED" })), "已取消目录选择，尚未开始扫描。");
@@ -48,6 +47,6 @@ console.log("PASS library and archive search inputs and requests use isolated qu
 assert.match(app, /<CloudModelSettings :service="api\.modelProviderConfig"/);
 assert.match(app, /const canUseBaidu = computed\(\(\) => !!api\.netdisk\)/);
 assert.match(app, /:api="api\.netdisk"/);
-assert.match(app, /授权后可上传已校验的备份副本/);
+assert.match(app, /<NetdiskPanel v-if="api\.netdisk" :api="api\.netdisk" \/>/);
 assert.match(styles, /\.native-home-lower\{column-gap:9px;row-gap:9px\}/);
 assert.doesNotMatch(app, /id="naming"/, "设置页已移除命名与智能整理分区");

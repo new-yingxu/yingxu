@@ -4,28 +4,26 @@ import type { ModelProviderConfigService } from '../api/contracts'
 
 const props = defineProps<{ service?: ModelProviderConfigService }>()
 const emit = defineEmits<{ updated: [] }>()
-const state = ref<{ configured: boolean; provider: 'ollama'|'dashscope'|'deepseek'; model: string; localModel?: string; cloudKeyStored?: boolean } | null>(null)
+const state = ref<{ configured: boolean; provider: 'dashscope'|'deepseek'; model: string; cloudKeyStored?: boolean } | null>(null)
 const provider = ref<'dashscope'|'deepseek'>('dashscope')
 const model = ref('qwen-plus')
 const apiKey = ref('')
 const busy = ref(false)
 const notice = ref('')
 const failure = ref('')
-const providerName = (value: string) => value === 'deepseek' ? 'DeepSeek' : value === 'dashscope' ? '通义千问' : '本机 Ollama'
+const providerName = (value: string) => value === 'deepseek' ? 'DeepSeek' : '通义千问'
 
 async function refresh() {
   if (!props.service) return
   busy.value = true; failure.value = ''; notice.value = ''
   try {
     state.value = await props.service.status()
-    if (state.value.provider === 'dashscope' || state.value.provider === 'deepseek') {
-      provider.value = state.value.provider
-      model.value = state.value.provider === 'deepseek' ? normalizeDeepSeekModel(state.value.model) : state.value.model
-    }
+    provider.value = state.value.provider
+    model.value = state.value.provider === 'deepseek' ? normalizeDeepSeekModel(state.value.model) : state.value.model
   } catch (error) {
     failure.value = error instanceof Error && error.message.startsWith('DESKTOP_STATUS_TIMEOUT:')
       ? error.message.slice('DESKTOP_STATUS_TIMEOUT: '.length)
-      : '读取本机保存的模型设置失败。'
+      : '读取本机保存的云端模型设置失败。'
   }
   finally { busy.value = false }
 }
@@ -57,9 +55,9 @@ async function save() {
 }
 async function remove() {
   if (!props.service || busy.value) return
-  if (!window.confirm('移除本机保存的云端模型 Key，并恢复本机本地模型？')) return
+  if (!window.confirm('移除本机保存的云端模型 Key？')) return
   busy.value = true; failure.value = ''; notice.value = ''
-  try { state.value = await props.service.remove(); provider.value = 'dashscope'; model.value = 'qwen-plus'; notice.value = '已移除云端模型 Key；Agent 将恢复为本机 Ollama。'; emit('updated') }
+  try { state.value = await props.service.remove(); provider.value = 'dashscope'; model.value = 'qwen-plus'; notice.value = '已移除云端模型 Key，Agent 需重新配置云端模型后才能使用。'; emit('updated') }
   catch { failure.value = '无法移除本机保存的模型 Key。' }
   finally { busy.value = false }
 }
@@ -75,7 +73,7 @@ onMounted(() => void refresh())
       </div>
       <button class="text-button" :disabled="busy" @click="refresh">刷新</button>
     </div>
-    <p class="provider-state" role="status">{{ busy ? '处理中…' : state?.configured && state.provider !== 'ollama' ? `当前已配置：${providerName(state.provider)} · ${state.model}` : state?.cloudKeyStored ? `当前使用本机模型 ${state.localModel || 'Ollama'} · 云端已配置` : `当前使用本机模型 ${state?.localModel || 'Ollama'} · 云端未配置` }}</p>
+    <p class="provider-state" role="status">{{ busy ? '处理中…' : state?.configured ? `当前已配置：${providerName(state.provider)} · ${state.model}` : '尚未配置云端模型' }}</p>
     <div class="provider-form">
       <label><span>模型平台</span><select :value="provider" :disabled="busy" @change="chooseProvider(($event.target as HTMLSelectElement).value as 'dashscope'|'deepseek')"><option value="deepseek">DeepSeek 开放平台</option><option value="dashscope">通义千问（阿里云百炼）</option></select></label>
       <label><span>模型名称</span><input v-model="model" autocomplete="off" list="cloud-model-options" :disabled="busy" :placeholder="provider === 'deepseek' ? 'deepseek-flash' : 'qwen-plus'"></label>
@@ -89,7 +87,7 @@ onMounted(() => void refresh())
     <p v-if="failure" class="provider-error" role="alert">{{ failure }}</p><p v-else-if="notice" class="provider-notice" role="status">{{ notice }}</p>
     <div class="provider-foot">
       <p class="provider-privacy">云端请求发送前需确认。发送内容包括查询和必要的脱敏摘要，用量由供应商计费。</p>
-      <button v-if="state?.configured && state.provider !== 'ollama'" class="text-button remove-key" :disabled="busy" @click="remove">移除 Key 并恢复本机 Ollama</button>
+      <button v-if="state?.configured" class="text-button remove-key" :disabled="busy" @click="remove">移除云端模型 Key</button>
     </div>
   </section>
 </template>

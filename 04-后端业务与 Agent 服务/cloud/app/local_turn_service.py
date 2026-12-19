@@ -58,7 +58,7 @@ class LocalTurnService:
         self.keys=(settings.session_private_key,settings.session_key_id,settings.jwt_issuer,settings.jwt_audience)
         self.verification=json.loads(settings.session_verification_jwks) if settings.session_verification_jwks else None
         validate_signing_configuration(*self.keys,verification_jwks=self.verification)
-        self.credential=credential_for_owner(settings.model_owner_credentials,principal.owner_id,allow_local=settings.app_env=='development')
+        self.credential=credential_for_owner(settings.model_owner_credentials,principal.owner_id)
 
     def _root_hash(self,query,caps,grants):
         return _hash({'protocol':'local-files-v1','query':query,'capabilities':sorted(caps),'grants':sorted(grants),
@@ -168,7 +168,7 @@ class LocalTurnService:
             response:dict[str,Any]
             nonce:str|None
         def model(_):
-            return {'provider_reply':model_provider._tool_provider_request(self.credential,ctx['messages'],tools=_functions(ctx),max_tokens=512 if self.credential.provider=='ollama' else 1024)}
+            return {'provider_reply':model_provider._tool_provider_request(self.credential,ctx['messages'],tools=_functions(ctx),max_tokens=1024)}
         def dispatch(state):
             response,nonce=self._dispatch(ctx,step,state['provider_reply'])
             return {'response':response,'nonce':nonce}

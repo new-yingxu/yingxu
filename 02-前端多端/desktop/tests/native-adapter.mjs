@@ -120,7 +120,7 @@ try {
   const statusOne = statusApi.modelProviderConfig.status();
   const statusTwo = statusApi.modelProviderConfig.status();
   assert.equal(providerStatusCalls, 1);
-  const providerStatus = { configured: false, provider: "ollama", model: "qwen2.5:7b", secretStorage: "os_keychain" };
+  const providerStatus = { configured: false, provider: "deepseek", model: "deepseek-flash", secretStorage: "local_file" };
   resolveProviderStatus(providerStatus);
   assert.deepEqual(await Promise.all([statusOne, statusTwo]), [providerStatus, providerStatus]);
   results.push("concurrent model settings share one keychain status IPC request");

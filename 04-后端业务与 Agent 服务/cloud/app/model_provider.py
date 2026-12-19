@@ -4,7 +4,7 @@ import json
 import logging
 import re
 from urllib.error import HTTPError,URLError
-from urllib.request import Request,build_opener,HTTPRedirectHandler,ProxyHandler
+from urllib.request import Request,build_opener,HTTPRedirectHandler
 
 ENDPOINTS={
     'dashscope': 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
@@ -31,18 +31,12 @@ class ModelCredential:
     provider:str='dashscope'
 
 
-def credential_for_owner(secret,owner,allow_local=False):
+def credential_for_owner(secret,owner):
     try:
         values=json.loads(secret or '{}')
         value=values.get(owner)
         if not isinstance(value,dict):raise ValueError()
         provider=value.get('provider','dashscope')
-        if provider=='ollama':
-            model=value.get('model')
-            if not allow_local or not isinstance(model,str) or not 1<=len(model)<=100 or not re.fullmatch(r'[a-zA-Z0-9_.:/-]+',model):raise ValueError()
-            # Local-only fixed loopback endpoint; never accept a user URL.
-            if '://' in model or ':cloud' in model or model.endswith('-cloud'):raise ValueError()
-            return ModelCredential(None,model,'local','ollama')
         if provider not in {'dashscope','deepseek'}:raise ValueError()
         key=value.get('apiKey')
         model=value.get('model','qwen-plus' if provider=='dashscope' else 'deepseek-flash')
@@ -67,9 +61,7 @@ def generate_answer(credential,query,matches,*,invoke_tool=None):
         return generate_tool_answer(credential,query,invoke_tool)
     if not isinstance(query,str) or not 1<=len(query)<=500:
         raise ValueError('invalid model query')
-    local=credential.provider=='ollama'
-    if not local and credential.provider not in ENDPOINTS:
-
+    if credential.provider not in ENDPOINTS:
         raise ModelNotConfigured('unsupported model region')
     # Minimize the external context; never serialize arbitrary event payloads.
     summaries=[{k:row[k] for k in ('jobId','name','state','occurredAt') if k in row} for row in matches[:10]]
@@ -80,19 +72,15 @@ def generate_answer(credential,query,matches,*,invoke_tool=None):
             {'role':'user','content':json.dumps({'query':query,'syncedJobSummaries':summaries},ensure_ascii=False)},
         ],
     }
-    if local:
-        body['max_tokens']=256
-    elif credential.provider == 'deepseek':
+    if credential.provider == 'deepseek':
         body['thinking'] = {'type': 'disabled'}
     else:
         body['enable_thinking'] = False
-    headers={'Content-Type':'application/json'}
-    if not local:headers['Authorization']='Bearer '+credential.api_key
-    endpoint='http://127.0.0.1:11434/v1/chat/completions' if local else ENDPOINTS[credential.provider]
-    req=Request(endpoint,data=json.dumps(body,ensure_ascii=False).encode('utf-8'),method='POST',headers=headers)
+    headers={'Content-Type':'application/json','Authorization':'Bearer '+credential.api_key}
+    req=Request(ENDPOINTS[credential.provider],data=json.dumps(body,ensure_ascii=False).encode('utf-8'),method='POST',headers=headers)
     try:
-        opener=build_opener(ProxyHandler({}),NoRedirect()) if local else build_opener(NoRedirect())
-        with opener.open(req,timeout=60 if local else CLOUD_MODEL_TIMEOUT) as response:
+        opener=build_opener(NoRedirect())
+        with opener.open(req,timeout=CLOUD_MODEL_TIMEOUT) as response:
             raw=response.read(MAX_RESPONSE+1)
         if len(raw)>MAX_RESPONSE:raise ValueError()
         result=json.loads(raw)
@@ -128,10 +116,9 @@ MAX_TOOL_REQUEST = 128 * 1024
 
 def _tool_provider_request(credential,messages,*,tools=None,max_tokens=None):
     """Same fixed transport boundary as text-only mode; no retry or redirect."""
-    local=credential.provider=='ollama'
-    if credential.provider not in {'ollama','dashscope','deepseek'} or (not local and credential.provider not in ENDPOINTS):
+    if credential.provider not in ENDPOINTS:
         raise ModelNotConfigured('unsupported model provider')
-    body={'model':credential.model,'stream':False,'max_tokens':256 if local else 1024,
+    body={'model':credential.model,'stream':False,'max_tokens':1024,
           'messages':messages,'tools':READ_ONLY_FUNCTIONS if tools is None else tools,'tool_choice':'auto'}
     if max_tokens is not None:body['max_tokens']=max_tokens
     if not body['tools']:
@@ -142,13 +129,11 @@ def _tool_provider_request(credential,messages,*,tools=None,max_tokens=None):
         body['enable_thinking'] = False
     raw_body=json.dumps(body,ensure_ascii=False).encode('utf-8')
     if len(raw_body)>MAX_TOOL_REQUEST:raise ModelUnavailable('model tool request exceeds size limit')
-    headers={'Content-Type':'application/json'}
-    if not local:headers['Authorization']='Bearer '+credential.api_key
-    endpoint='http://127.0.0.1:11434/v1/chat/completions' if local else ENDPOINTS[credential.provider]
-    req=Request(endpoint,data=raw_body,method='POST',headers=headers)
+    headers={'Content-Type':'application/json','Authorization':'Bearer '+credential.api_key}
+    req=Request(ENDPOINTS[credential.provider],data=raw_body,method='POST',headers=headers)
     try:
-        opener=build_opener(ProxyHandler({}),NoRedirect()) if local else build_opener(NoRedirect())
-        with opener.open(req,timeout=60 if local else CLOUD_MODEL_TIMEOUT) as response:
+        opener=build_opener(NoRedirect())
+        with opener.open(req,timeout=CLOUD_MODEL_TIMEOUT) as response:
             raw=response.read(MAX_RESPONSE+1)
         if len(raw)>MAX_RESPONSE:raise ValueError('oversized provider response')
         return json.loads(raw)
@@ -159,43 +144,6 @@ def _tool_provider_request(credential,messages,*,tools=None,max_tokens=None):
     except (URLError,TimeoutError,ValueError,TypeError) as exc:
         LOGGER.warning('模型服务 %s 请求失败（%s）', credential.provider, type(getattr(exc, 'reason', exc)).__name__)
         raise ModelUnavailable('model provider unavailable or returned invalid tools') from None
-
-
-def local_ollama_models():
-    """Read a bounded model-name list from Ollama's fixed loopback catalog."""
-    request=Request('http://127.0.0.1:11434/api/tags',method='GET',headers={'Accept':'application/json'})
-    try:
-        opener=build_opener(ProxyHandler({}),NoRedirect())
-        with opener.open(request,timeout=2) as response:
-            raw=response.read(256*1024+1)
-        if len(raw)>256*1024:raise ValueError()
-        result=json.loads(raw)
-        models=result.get('models') if isinstance(result,dict) else None
-        if not isinstance(models,list) or len(models)>500:raise ValueError()
-        names=set()
-        for item in models:
-            if not isinstance(item,dict):continue
-            capabilities=item.get('capabilities')
-            if isinstance(capabilities,list) and not ({'completion','tools','chat'} & set(capabilities)):
-                continue
-            name=item.get('name') or item.get('model')
-            if isinstance(name,str) and 1<=len(name)<=100 and re.fullmatch(r'[a-zA-Z0-9_.:/-]+',name) and '://' not in name and ':cloud' not in name and not name.endswith('-cloud'):
-                names.add(name)
-        return sorted(names, key=str.casefold)
-    except HTTPError as exc:
-        exc.close()
-        return None
-    except (URLError,TimeoutError,ValueError,TypeError,AttributeError):
-        return None
-
-
-def local_ollama_model_state(credential):
-    """Check only the fixed loopback Ollama catalog; never probe a cloud model."""
-    if credential.provider!='ollama':
-        return 'provider_not_local'
-    models=local_ollama_models()
-    if models is None:return 'ollama_unavailable'
-    return 'ready' if credential.model in models else 'model_not_installed'
 
 
 def _unique_arguments(pairs):

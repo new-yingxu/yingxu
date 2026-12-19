@@ -14,11 +14,9 @@ const statusTimedOut=ref(false)
 const statusView=computed(()=>statusTimedOut.value
  ? { label:'本机 Agent 检查超时', detail:'本机凭据读取超时。模型请求尚未发送；为避免重复访问，本次不再自动重试，请稍后重试或重启应用再检查。', ready:false, availability:'sidecar_unavailable' as const }
  : localAgentStatusView(status.value,!!controller))
-const activeProvider=computed(()=>status.value?.configured ? status.value.provider : 'ollama')
-const providerName=(value:string)=>value==='deepseek'?'DeepSeek':value==='dashscope'?'通义千问':'本机 Ollama'
-const modelDestination=computed(()=>activeProvider.value==='ollama'
- ? '本机 LangGraph Agent、本机 SQLite 与本机 Ollama；不会向云端发送查询。'
- : `本机 LangGraph Agent 和 SQLite；模型请求直接发送给你配置的 ${providerName(activeProvider.value)}。`)
+const activeProvider=computed(()=>status.value?.configured ? status.value.provider : 'deepseek')
+const providerName=(value:string)=>value==='deepseek'?'DeepSeek':'通义千问'
+const modelDestination=computed(()=>`本机 LangGraph Agent 和 SQLite；模型请求直接发送给你配置的 ${providerName(activeProvider.value)}。`)
 const failure=ref<ReturnType<typeof modelFailure>|null>(null)
 const recoveryRequired=ref(false)
 const recoveryAvailable=ref(false), recoveryReview=ref<ModelPlan|null>(null)
@@ -128,9 +126,9 @@ defineExpose({
  </section>
  <div v-if="plan" class="model-consent-overlay" @keydown="keyboard">
   <section ref="dialog" role="dialog" aria-modal="true" aria-labelledby="model-consent-title" class="model-consent-dialog">
-   <h2 id="model-consent-title">{{ plan.provider === 'ollama' ? '确认在本机运行 Agent' : '确认使用自带 Key 的云端模型' }}</h2>
-   <dl><dt>Agent / 模型</dt><dd>本机 LangGraph / {{ plan.model }} ({{ providerName(plan.provider) }})</dd><dt>数据目的地</dt><dd>{{ plan.provider === 'ollama' ? '本机 sidecar、本机 SQLite 与本机 Ollama；查询不发到云端。' : `本机 sidecar 与 SQLite；查询文字及最多 10 条脱敏索引摘要将直接发送给 ${providerName(plan.provider)}。不经过任何影序服务端。` }}</dd><dt>本次查询</dt><dd class="model-query">{{ plan.query }}</dd><dt>本机工具与调用上限</dt><dd>最多 3 次模型请求、10 条脱敏查询摘要。不发送照片原片、完整路径或 GPS。素材打开会单独显示文件名并再次确认。</dd><dt>权限</dt><dd>本轮只允许本机索引素材、脱敏元数据和备份任务查询。文件打开由桌面本机授权检查；不授权改名、移动、删除或上传。取消、超时和失败不会静默重发或切换供应商。</dd></dl>
-   <div class="model-consent-actions"><button ref="cancel" class="secondary-button" :disabled="busy" @click="confirm(false)">取消</button><button class="primary-button" :disabled="busy" @click="confirm(true)">{{ busy ? '等待模型结果…' : plan.provider === 'ollama' ? '确认本机运行' : '确认发送到云端' }}</button></div>
+   <h2 id="model-consent-title">确认使用自带 Key 的云端模型</h2>
+   <dl><dt>Agent / 模型</dt><dd>本机 LangGraph / {{ plan.model }} ({{ providerName(plan.provider) }})</dd><dt>数据目的地</dt><dd>{{ `本机 sidecar 与 SQLite；查询文字及最多 10 条脱敏索引摘要将直接发送给 ${providerName(plan.provider)}。不经过任何影序服务端。` }}</dd><dt>本次查询</dt><dd class="model-query">{{ plan.query }}</dd><dt>本机工具与调用上限</dt><dd>最多 3 次模型请求、10 条脱敏查询摘要。不发送照片原片、完整路径或 GPS。素材打开会单独显示文件名并再次确认。</dd><dt>权限</dt><dd>本轮只允许本机索引素材、脱敏元数据和备份任务查询。文件打开由桌面本机授权检查；不授权改名、移动、删除或上传。取消、超时和失败不会静默重发或切换供应商。</dd></dl>
+   <div class="model-consent-actions"><button ref="cancel" class="secondary-button" :disabled="busy" @click="confirm(false)">取消</button><button class="primary-button" :disabled="busy" @click="confirm(true)">{{ busy ? '等待模型结果…' : '确认发送到云端' }}</button></div>
   </section>
  </div>
  <div v-if="recoveryReview" class="model-consent-overlay" @keydown="keyboard">

@@ -13,7 +13,7 @@ export interface ModelPlan {
 const notDispatchedCodes = new Set([
   'LOCAL_AGENT_UNAVAILABLE', 'LOCAL_AGENT_REQUEST_REJECTED', 'LOCAL_AGENT_INVALID_RESPONSE',
   'LOCAL_AGENT_CONTRACT_MISMATCH', 'LOCAL_AGENT_STATUS_TIMEOUT', 'LOCAL_AGENT_SIDECAR_MISSING',
-  'MODEL_NOT_CONFIGURED', 'MODEL_NOT_INSTALLED', 'OLLAMA_UNAVAILABLE',
+  'MODEL_NOT_CONFIGURED',
   'MODEL_CONSENT_REQUIRED', 'MODEL_CONFIGURATION_CHANGED', 'MODEL_REQUEST_ALREADY_SENT',
   'AUTH_REQUIRED', 'OWNER_SESSION_STOPPED', 'INVALID_QUERY',
 ])
@@ -51,10 +51,8 @@ export function modelFailure(error: unknown, dispatched = true) {
     : code === 'CHECKPOINT_SYNC_DISABLED' ? '当前设置未保存模型恢复点，因此无法恢复本轮；不会重发或新建替代轮次。'
     : code === 'RESUME_REQUIRES_SESSION_AND_TURN' ? '恢复请求缺少原会话或轮次编号；本轮未创建替代请求。'
     : code === 'MODEL_RECOVERY_REQUIRED' ? '本轮状态尚未解决，已阻止再次发送。请等待明确的恢复操作。'
-    : code === 'MODEL_NOT_CONFIGURED' ? '模型未配置，请等待受控服务配置完成。'
     : code === 'LOCAL_AGENT_UNAVAILABLE' ? '影序本机 Agent 服务不可用，请重启应用后重试。'
-    : code === 'OLLAMA_UNAVAILABLE' ? '本机 Ollama 未运行，请启动 Ollama 后重试。'
-    : code === 'MODEL_NOT_INSTALLED' ? '所选本机模型尚未安装，请先安装模型后重试。'
+    : code === 'MODEL_NOT_CONFIGURED' ? '尚未配置云端模型，请先在偏好设置 → Agent 与模型中保存并启用。'
     : code === 'MODEL_CONFIGURATION_CHANGED' ? '供应商或模型配置已变化，请重新核对发送范围。'
     : code === 'LOCAL_AGENT_TURN_UNCONFIRMED' ? '本机 Agent 首轮状态未确认返回。模型可能已经运行；请保留本轮，不要重发或另建轮次。'
     : code === 'LOCAL_AGENT_CONTINUATION_UNCONFIRMED' ? '本机 Agent 工具结果或后续回答未确认返回。只读检索可能已经执行；请保留本轮，不要重发或另建轮次。'
@@ -76,9 +74,7 @@ export function modelFailure(error: unknown, dispatched = true) {
 function requireConfigured(status: ModelStatus): asserts status is Extract<ModelStatus, { configured: true }> {
   if (status.configured) return
   if (status.availability === 'sidecar_unavailable') throw new CloudError('LOCAL_AGENT_UNAVAILABLE', '本机 Agent 服务不可用', 503, false)
-  if (status.availability === 'ollama_unavailable') throw new CloudError('OLLAMA_UNAVAILABLE', '本机 Ollama 未运行', 503, false)
-  if (status.availability === 'model_not_installed') throw new CloudError('MODEL_NOT_INSTALLED', '本机模型尚未安装', 503, false)
-  throw new CloudError('MODEL_NOT_CONFIGURED', '模型未配置', 503, false)
+  throw new CloudError('MODEL_NOT_CONFIGURED', '尚未配置云端模型', 503, false)
 }
 /** Ephemeral consent state only. Real identity bridge must bind service to one owner and
  * supply durable model-attempt records before production enablement. Never save secrets here.

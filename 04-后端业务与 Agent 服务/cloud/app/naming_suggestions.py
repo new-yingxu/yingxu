@@ -12,7 +12,7 @@ NamingField = Literal["location", "event"]
 class NamingRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    provider: Literal["ollama", "dashscope", "deepseek"]
+    provider: Literal["dashscope", "deepseek"]
     model: str = Field(min_length=1, max_length=100)
     clues: list[StrictStr] = Field(min_length=1, max_length=12)
     fields: list[NamingField] = Field(min_length=1, max_length=2)

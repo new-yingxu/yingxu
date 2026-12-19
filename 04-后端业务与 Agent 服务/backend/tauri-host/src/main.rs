@@ -116,9 +116,8 @@ fn validate_action_expiry(now_ms: u64, expires_at_ms: u64) -> Result<(), CoreErr
 fn local_agent_unavailable() -> serde_json::Value {
     serde_json::json!({
         "configured": false,
-        "provider": "ollama",
-        "model": "qwen2.5:7b",
-        "region": "local",
+        "provider": "deepseek",
+        "model": "deepseek-flash",
         "availability": "sidecar_unavailable",
         "requiresExplicitConsent": true,
         "executionAuthorized": false,
@@ -127,7 +126,6 @@ fn local_agent_unavailable() -> serde_json::Value {
 }
 
 const MODEL_CREDENTIAL_ACCOUNT: &str = "byok-profile";
-const LOCAL_MODEL_ACCOUNT: &str = "local-model-profile";
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -160,52 +158,11 @@ fn read_model_provider_profile() -> Result<Option<ModelProviderProfile>, CoreErr
     Ok(Some(profile))
 }
 
-fn read_local_model_profile() -> Result<Option<ModelProviderProfile>, CoreError> {
-    let raw = match secrets::get("model/local-model-profile") {
-        Ok(Some(value)) => Zeroizing::new(value),
-        Ok(None) => return Ok(None),
-        Err(_) => {
-            return Err(CoreError::new(
-                "MODEL_KEYSTORE_UNAVAILABLE",
-                "无法读取本机凭据文件",
-            ));
-        }
-    };
-    let profile: ModelProviderProfile = serde_json::from_str(&raw)
-        .map_err(|_| CoreError::new("MODEL_CONFIGURATION_INVALID", "本机模型配置无效"))?;
-    if profile.provider != "ollama"
-        || !valid_local_model_name(&profile.model)
-        || !profile.api_key.is_empty()
-    {
-        return Err(CoreError::new(
-            "MODEL_CONFIGURATION_INVALID",
-            "本机模型配置无效",
-        ));
-    }
-    Ok(Some(profile))
-}
-
-fn valid_local_model_name(model: &str) -> bool {
-    !model.is_empty()
-        && model.len() <= 100
-        && model
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_.:/-".contains(&b))
-        && !model.contains("://")
-        && !model.contains(":cloud")
-        && !model.ends_with("-cloud")
-}
-
 fn read_active_model_provider() -> Result<Option<String>, CoreError> {
     match secrets::get("model/active-provider") {
-        Ok(Some(value)) if ["ollama", "dashscope", "deepseek"].contains(&value.as_str()) => {
-            Ok(Some(value))
-        }
-        Ok(Some(_)) => Err(CoreError::new(
-            "MODEL_CONFIGURATION_INVALID",
-            "当前模型选择无效",
-        )),
-        Ok(None) => Ok(None),
+        Ok(Some(value)) if ["dashscope", "deepseek"].contains(&value.as_str()) => Ok(Some(value)),
+        // 旧版本保存的本地模型选择已废弃；保留云端配置即可。
+        Ok(Some(_)) | Ok(None) => Ok(None),
         Err(_) => Err(CoreError::new(
             "MODEL_KEYSTORE_UNAVAILABLE",
             "无法读取本机凭据文件",
@@ -230,7 +187,6 @@ fn store_model_profile(account: &str, profile: &ModelProviderProfile) -> Result<
 #[derive(Clone)]
 struct ModelCredentialSnapshot {
     cloud: Option<ModelProviderProfile>,
-    local: Option<ModelProviderProfile>,
     active: Option<String>,
 }
 
@@ -240,13 +196,8 @@ const MODEL_CREDENTIAL_ERROR_CACHE_TTL: Duration = Duration::from_secs(30);
 
 fn load_model_credential_snapshot() -> Result<ModelCredentialSnapshot, CoreError> {
     let cloud = read_model_provider_profile()?;
-    let local = read_local_model_profile()?;
     let active = read_active_model_provider()?;
-    Ok(ModelCredentialSnapshot {
-        cloud,
-        local,
-        active,
-    })
+    Ok(ModelCredentialSnapshot { cloud, active })
 }
 
 fn model_credential_snapshot() -> Result<ModelCredentialSnapshot, CoreError> {
@@ -283,22 +234,8 @@ fn invalidate_model_credential_snapshot() {
 }
 
 fn active_model_provider_profile() -> Result<Option<ModelProviderProfile>, CoreError> {
-    let snapshot = model_credential_snapshot()?;
-    if matches!(snapshot.active.as_deref(), Some("deepseek" | "dashscope")) {
-        return Ok(snapshot.cloud);
-    }
-    if snapshot.active.as_deref() == Some("ollama") {
-        return Ok(snapshot.local.or_else(|| {
-            Some(ModelProviderProfile {
-                provider: "ollama".into(),
-                model: "qwen2.5:7b".into(),
-                api_key: String::new(),
-            })
-        }));
-    }
-    // Backward compatibility: a previously saved BYOK profile remains active
-    // until the user explicitly selects a local model.
-    Ok(snapshot.cloud.or(snapshot.local))
+    // 现在只支持云端模型：已保存的云端 Profile 即为当前配置。
+    Ok(model_credential_snapshot()?.cloud)
 }
 
 fn validate_model_provider_profile(
@@ -349,9 +286,8 @@ async fn agent_model_provider_config(
     model: Option<String>,
     api_key: Option<String>,
 ) -> Result<serde_json::Value, CoreError> {
-    let allowed_window = window.label() == "main"
-        || (window.label() == "tray-agent"
-            && matches!(action.as_str(), "status" | "select_local_model"));
+    let allowed_window =
+        window.label() == "main" || (window.label() == "tray-agent" && action == "status");
     if !allowed_window {
         return Err(CoreError::new(
             "PERMISSION_DENIED",
@@ -363,16 +299,24 @@ async fn agent_model_provider_config(
         match action.as_str() {
             "status" => {
                 let snapshot = model_credential_snapshot()?;
-                let local_model = snapshot.local.as_ref().map_or_else(|| "qwen2.5:7b".to_string(), |value| value.model.clone());
-                if snapshot.active.as_deref().is_some_and(|value| value == "deepseek" || value == "dashscope")
-                    || (snapshot.active.is_none() && snapshot.cloud.is_some())
-                {
-                    let value = snapshot.cloud.ok_or_else(|| CoreError::new("MODEL_CONFIGURATION_INVALID", "云端模型配置不存在"))?;
-                    Ok(serde_json::json!({"configured": true, "provider": &value.provider, "model": &value.model, "secretStorage": "local_file", "cloudKeyStored": true, "localModel": local_model, "cloudProvider": &value.provider, "cloudModel": &value.model}))
+                if let Some(value) = snapshot.cloud {
+                    Ok(serde_json::json!({
+                        "configured": true,
+                        "provider": &value.provider,
+                        "model": &value.model,
+                        "secretStorage": "local_file",
+                        "cloudKeyStored": true,
+                        "cloudProvider": &value.provider,
+                        "cloudModel": &value.model
+                    }))
                 } else {
-                    let cloud_provider = snapshot.cloud.as_ref().map(|value| value.provider.as_str());
-                    let cloud_model = snapshot.cloud.as_ref().map(|value| value.model.as_str());
-                    Ok(serde_json::json!({"configured": false, "provider": "ollama", "model": local_model.clone(), "secretStorage": "local_file", "cloudKeyStored": snapshot.cloud.is_some(), "localModel": local_model, "cloudProvider": cloud_provider, "cloudModel": cloud_model}))
+                    Ok(serde_json::json!({
+                        "configured": false,
+                        "provider": "deepseek",
+                        "model": "deepseek-flash",
+                        "secretStorage": "local_file",
+                        "cloudKeyStored": false
+                    }))
                 }
             }
             "save" => {
@@ -380,47 +324,65 @@ async fn agent_model_provider_config(
                 let model = model.as_deref().unwrap_or_default();
                 let api_key = Zeroizing::new(api_key.unwrap_or_default());
                 validate_model_provider_profile(provider, model, &api_key)?;
-                let value = ModelProviderProfile { provider: provider.to_string(), model: model.to_string(), api_key: api_key.to_string() };
+                let value = ModelProviderProfile {
+                    provider: provider.to_string(),
+                    model: model.to_string(),
+                    api_key: api_key.to_string(),
+                };
                 store_model_profile(MODEL_CREDENTIAL_ACCOUNT, &value)?;
                 set_active_model_provider(provider)?;
                 invalidate_model_credential_snapshot();
                 restart_local_agent_if_running(&state)?;
-                Ok(serde_json::json!({"configured": true, "provider": provider, "model": model, "secretStorage": "local_file", "cloudKeyStored": true}))
-            }
-            "select_local_model" => {
-                let model = model.as_deref().unwrap_or_default();
-                if !valid_local_model_name(model) {
-                    return Err(CoreError::new("INVALID_MODEL_CONFIGURATION", "本机模型名称无效"));
-                }
-                let cloud_key_stored = model_credential_snapshot()?.cloud.is_some();
-                let value = ModelProviderProfile { provider: "ollama".into(), model: model.into(), api_key: String::new() };
-                store_model_profile(LOCAL_MODEL_ACCOUNT, &value)?;
-                set_active_model_provider("ollama")?;
-                invalidate_model_credential_snapshot();
-                restart_local_agent_if_running(&state)?;
-                Ok(serde_json::json!({"configured": false, "provider": "ollama", "model": model, "secretStorage": "local_file", "cloudKeyStored": cloud_key_stored, "localModel": model}))
+                Ok(serde_json::json!({
+                    "configured": true,
+                    "provider": provider,
+                    "model": model,
+                    "secretStorage": "local_file",
+                    "cloudKeyStored": true,
+                    "cloudProvider": provider,
+                    "cloudModel": model
+                }))
             }
             "activate_cloud_model" => {
-                let snapshot = model_credential_snapshot()?;
-                let value = snapshot.cloud.ok_or_else(|| CoreError::new("MODEL_CONFIGURATION_MISSING", "尚未配置云端模型，请先在 Agent 设置中保存模型和 API Key"))?;
+                let value = model_credential_snapshot()?.cloud.ok_or_else(|| {
+                    CoreError::new(
+                        "MODEL_CONFIGURATION_MISSING",
+                        "尚未配置云端模型，请先在偏好设置 → Agent 与模型中保存模型和 API Key",
+                    )
+                })?;
                 set_active_model_provider(&value.provider)?;
                 restart_local_agent_if_running(&state)?;
                 invalidate_model_credential_snapshot();
-                let local = snapshot.local;
-                Ok(serde_json::json!({"configured": true, "provider": &value.provider, "model": &value.model, "secretStorage": "local_file", "cloudKeyStored": true, "localModel": local.map_or_else(|| "qwen2.5:7b".to_string(), |profile| profile.model.clone()), "cloudProvider": &value.provider, "cloudModel": &value.model}))
+                Ok(serde_json::json!({
+                    "configured": true,
+                    "provider": &value.provider,
+                    "model": &value.model,
+                    "secretStorage": "local_file",
+                    "cloudKeyStored": true,
+                    "cloudProvider": &value.provider,
+                    "cloudModel": &value.model
+                }))
             }
             "remove" => {
-                let local = model_credential_snapshot()?.local;
-                secrets::remove("model/byok-profile")
-                    .map_err(|_| CoreError::new("MODEL_KEYSTORE_UNAVAILABLE", "无法移除本机模型密钥"))?;
-                set_active_model_provider("ollama")?;
+                secrets::remove("model/byok-profile").map_err(|_| {
+                    CoreError::new("MODEL_KEYSTORE_UNAVAILABLE", "无法移除本机保存的模型密钥")
+                })?;
+                let _ = secrets::remove("model/active-provider");
                 invalidate_model_credential_snapshot();
                 restart_local_agent_if_running(&state)?;
-                Ok(serde_json::json!({"configured": false, "provider": "ollama", "model": local.map_or_else(|| "qwen2.5:7b".to_string(), |value| value.model.clone()), "secretStorage": "local_file", "cloudKeyStored": false}))
+                Ok(serde_json::json!({
+                    "configured": false,
+                    "provider": "deepseek",
+                    "model": "deepseek-flash",
+                    "secretStorage": "local_file",
+                    "cloudKeyStored": false
+                }))
             }
             _ => Err(CoreError::new("INVALID_MODEL_ACTION", "模型配置操作无效")),
         }
-    }).await.map_err(|_| CoreError::new("BACKGROUND_TASK_FAILED", "模型配置操作失败"))?
+    })
+    .await
+    .map_err(|_| CoreError::new("BACKGROUND_TASK_FAILED", "模型配置操作失败"))?
 }
 
 /// 解析 `baidu-app.json`。空值视为「未内置」，避免把占位文件当成有效凭证。
@@ -613,12 +575,18 @@ fn start_local_agent(
     app_data_dir: &std::path::Path,
 ) -> Result<LocalAgentProcess, CoreError> {
     let executable = local_agent_executable(app)?;
+    let profile = active_model_provider_profile()?.ok_or_else(|| {
+        CoreError::new(
+            "MODEL_NOT_CONFIGURED",
+            "请先在偏好设置 → Agent 与模型中配置并启用云端模型",
+        )
+    })?;
     spawn_local_agent_with_profile(
         &executable,
         &app_data_dir.join("agent.sqlite"),
         &stable_agent_signing_key()?,
         Duration::from_secs(15),
-        active_model_provider_profile()?,
+        Some(profile),
     )
 }
 
@@ -720,10 +688,11 @@ fn spawn_local_agent_with_profile(
     let mut child = command
         .spawn()
         .map_err(|_| CoreError::new("LOCAL_AGENT_START_FAILED", "本机 Agent 未能启动"))?;
+    // 生产路径总会传入云端 Profile；仅单元测试通过 spawn_local_agent 使用占位配置。
     let profile = provider_profile.unwrap_or(ModelProviderProfile {
-        provider: "ollama".into(),
-        model: "qwen2.5:7b".into(),
-        api_key: String::new(),
+        provider: "deepseek".into(),
+        model: "deepseek-flash".into(),
+        api_key: "synthetic-local-test-key".into(),
     });
     let mut stdin = child.stdin.take().ok_or_else(|| {
         let _ = child.kill();
@@ -1669,33 +1638,6 @@ async fn agent_local_status(
     .map_err(|_| CoreError::new("BACKGROUND_TASK_FAILED", "本机 Agent 状态查询失败"))?
 }
 
-#[tauri::command]
-async fn agent_local_models(
-    window: tauri::WebviewWindow,
-    app: tauri::AppHandle,
-) -> Result<serde_json::Value, CoreError> {
-    if !["main", "tray-agent"].contains(&window.label()) {
-        return Err(CoreError::new(
-            "PERMISSION_DENIED",
-            "当前窗口无权查询本机模型列表",
-        ));
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<HostState>();
-        let (port, token) = local_agent_endpoint(&app, &state)?;
-        local_agent_request(
-            port,
-            &token,
-            "GET",
-            "/v1/agent/local-models",
-            None,
-            Duration::from_secs(4),
-        )
-    })
-    .await
-    .map_err(|_| CoreError::new("BACKGROUND_TASK_FAILED", "本机模型列表查询失败"))?
-}
-
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct LocalAgentTurnRequest {
@@ -2433,7 +2375,6 @@ fn main() {
             agent_local_status,
             backup_naming_hints,
             backup_naming_suggest,
-            agent_local_models,
             agent_model_provider_config,
             agent_local_turn,
             agent_local_turn_results,
@@ -2674,7 +2615,7 @@ mod agent_action_tests {
         cached_agent_signing_key, cached_model_credential_snapshot, check_paths,
         local_agent_request, local_agent_status_or_unavailable, resolve_local_agent_executable,
         spawn_local_agent, spawn_local_agent_with_timeout, stop_local_agent_process, tray_progress,
-        validate_action_expiry, validate_local_turn_request, validate_local_turn_response,
+        validate_action_expiry, validate_local_turn_request,
     };
     use std::collections::{HashMap, HashSet};
     use std::{
@@ -2729,12 +2670,11 @@ mod agent_action_tests {
                 calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 Ok(ModelCredentialSnapshot {
                     cloud: None,
-                    local: None,
-                    active: Some("ollama".into()),
+                    active: Some("deepseek".into()),
                 })
             })
             .unwrap();
-            assert_eq!(snapshot.active.as_deref(), Some("ollama"));
+            assert_eq!(snapshot.active.as_deref(), Some("deepseek"));
         }
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
@@ -2761,7 +2701,6 @@ mod agent_action_tests {
     }
     use yingxu_core::{
         Engine,
-        agent::execute_read_tool,
         api::{PROTOCOL_VERSION, Request},
     };
 
@@ -2820,25 +2759,6 @@ mod agent_action_tests {
         assert!(running.contains("估算中"));
         let (paused, _) = tray_progress(&tray_job("paused", 40.0, 0));
         assert!(paused.contains("已暂停"));
-    }
-
-    fn local_agent_step_states(
-        database_path: &std::path::Path,
-        session_id: &str,
-        turn_id: &str,
-    ) -> Vec<(i64, String)> {
-        let connection = rusqlite::Connection::open(database_path).unwrap();
-        let mut statement = connection
-            .prepare(
-                "SELECT step_index, state FROM local_agent_steps \
-                 WHERE session_id = ?1 AND turn_id = ?2 ORDER BY step_index",
-            )
-            .unwrap();
-        statement
-            .query_map([session_id, turn_id], |row| Ok((row.get(0)?, row.get(1)?)))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect()
     }
 
     #[test]
@@ -3074,10 +2994,8 @@ mod agent_action_tests {
         assert_eq!(status["requiresExplicitConsent"], true);
         assert_eq!(status["executionAuthorized"], false);
         assert_eq!(status["cloudFallback"], false);
-        assert!(matches!(
-            status["availability"].as_str(),
-            Some("ready" | "model_not_installed" | "ollama_unavailable")
-        ));
+        assert_eq!(status["configured"], true);
+        assert_eq!(status["availability"], "configured");
         assert!(
             local_agent_request(
                 process.port,
@@ -3089,254 +3007,6 @@ mod agent_action_tests {
             )
             .is_err()
         );
-        stop_local_agent_process(&mut process);
-        assert!(process.child.try_wait().unwrap().is_some());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn packaged_local_agent_real_model_tool_round_trip_from_host() {
-        if std::env::var("YINGXU_RUN_OLLAMA_HOST_TESTS").as_deref() != Ok("1") {
-            return;
-        }
-        let executable = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("agent-sidecar/yingxu-local-agent/yingxu-local-agent");
-        assert!(
-            executable.is_file(),
-            "stage the platform sidecar package first"
-        );
-        use rsa::pkcs8::EncodePrivateKey;
-        let signing_key = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 2048)
-            .unwrap()
-            .to_pkcs8_pem(rsa::pkcs8::LineEnding::LF)
-            .unwrap()
-            .to_string();
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
-            .join(format!(
-                "yingxu-host-ollama-smoke-{}-{}",
-                std::process::id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-        std::fs::create_dir_all(&root).unwrap();
-        let source = root.join("media-source");
-        std::fs::create_dir_all(&source).unwrap();
-        std::fs::write(source.join("IMG_2048.jpg"), b"indexed local photo fixture").unwrap();
-        let media_engine = Engine::open(root.join("media-db")).unwrap();
-        media_engine.index_source(&source).unwrap();
-        let indexed = media_engine
-            .agent_search_media("IMG_2048", "photo", "all", 10)
-            .unwrap();
-        assert_eq!(indexed["matches"].as_array().unwrap().len(), 1);
-        assert_eq!(indexed["matches"][0]["name"], "IMG_2048.jpg");
-        let mut process =
-            spawn_local_agent(&executable, &root.join("agent.sqlite"), &signing_key).unwrap();
-        let database_path = root.join("agent.sqlite");
-        let status = local_agent_request(
-            process.port,
-            &process.token,
-            "GET",
-            "/v1/agent/local-status",
-            None,
-            Duration::from_secs(4),
-        )
-        .unwrap();
-        assert_eq!(
-            status["configured"], true,
-            "Ollama model must be installed for this opt-in test"
-        );
-        let request = serde_json::json!({
-            "query": "请先使用 search_media 工具，在本机照片索引里搜索文件名包含 IMG_2048 的照片。收到结果后用中文总结，不再调用工具，也不要打开文件。",
-            "sessionId": "host-verify-session",
-            "turnId": "host-verify-turn",
-            "useModel": true,
-            "capabilities": ["search_media", "get_metadata", "get_backup_job", "open_item"],
-            "destinationGrantIds": []
-        });
-        validate_local_turn_request(&request).unwrap();
-        let mut turn = local_agent_request(
-            process.port,
-            &process.token,
-            "POST",
-            "/v1/agent/local-turns",
-            Some(&request),
-            Duration::from_secs(120),
-        )
-        .unwrap();
-        validate_local_turn_response(&turn, "host-verify-session", "host-verify-turn").unwrap();
-        assert_eq!(turn["status"], "awaiting_local_tools");
-        assert_eq!(turn["modelRequests"], 1);
-        let tool = &turn["localToolRequests"][0];
-        assert_eq!(tool["tool"], "search_media");
-        let local_result =
-            execute_read_tool(&media_engine, "search_media", &tool["arguments"]).unwrap();
-        assert_eq!(local_result["matches"].as_array().unwrap().len(), 1);
-        assert_eq!(local_result["matches"][0]["name"], "IMG_2048.jpg");
-        let replay_body = serde_json::json!({
-            "continuationToken": turn["continuationToken"],
-            "useModel": true,
-            "results": [{
-                "callId": tool["callId"],
-                "tool": "search_media",
-                "status": "succeeded",
-                "data": {
-                    "matches": local_result["matches"],
-                    "truncated": local_result["truncated"]
-                }
-            }]
-        });
-        let path = "/v1/agent/local-turns/host-verify-session/host-verify-turn/results";
-        assert_eq!(
-            local_agent_step_states(&database_path, "host-verify-session", "host-verify-turn"),
-            vec![(0, "awaiting_tools".to_string())]
-        );
-
-        // Model a desktop host crash: the sidecar is killed without sending its graceful
-        // shutdown endpoint. Its SQLite ledger and signed continuation must survive.
-        process.child.kill().unwrap();
-        assert!(!process.child.wait().unwrap().success());
-        let mut process = spawn_local_agent(&executable, &database_path, &signing_key).unwrap();
-        let status = local_agent_request(
-            process.port,
-            &process.token,
-            "GET",
-            "/v1/agent/local-status",
-            None,
-            Duration::from_secs(4),
-        )
-        .unwrap();
-        assert_eq!(status["cloudFallback"], false);
-        assert_eq!(
-            local_agent_step_states(&database_path, "host-verify-session", "host-verify-turn"),
-            vec![(0, "awaiting_tools".to_string())],
-            "starting the sidecar must not re-run a pending model step"
-        );
-        let duplicate_start = local_agent_request(
-            process.port,
-            &process.token,
-            "POST",
-            "/v1/agent/local-turns",
-            Some(&request),
-            Duration::from_secs(10),
-        )
-        .unwrap();
-        assert_eq!(duplicate_start["status"], "awaiting_local_tools");
-        assert_eq!(duplicate_start["modelRequests"], 1);
-        assert_eq!(
-            local_agent_step_states(&database_path, "host-verify-session", "host-verify-turn"),
-            vec![(0, "awaiting_tools".to_string())]
-        );
-
-        turn = local_agent_request(
-            process.port,
-            &process.token,
-            "POST",
-            path,
-            Some(&replay_body),
-            Duration::from_secs(120),
-        )
-        .unwrap();
-        validate_local_turn_response(&turn, "host-verify-session", "host-verify-turn").unwrap();
-        assert_eq!(turn["status"], "completed");
-        assert_eq!(turn["modelRequests"], 2);
-        assert_eq!(turn["executionAuthorized"], false);
-        assert_eq!(turn["filesChanged"], false);
-        assert!(turn.to_string().contains("IMG_2048.jpg"));
-        let replay = local_agent_request(
-            process.port,
-            &process.token,
-            "POST",
-            path,
-            Some(&replay_body),
-            Duration::from_secs(10),
-        )
-        .unwrap();
-        assert_eq!(replay["duplicate"], true);
-        assert_eq!(
-            local_agent_step_states(&database_path, "host-verify-session", "host-verify-turn"),
-            vec![
-                (0, "awaiting_tools".to_string()),
-                (1, "completed".to_string())
-            ]
-        );
-
-        let mut uncertain_request = request.clone();
-        uncertain_request["turnId"] = serde_json::json!("host-verify-uncertain");
-        let uncertain_turn = local_agent_request(
-            process.port,
-            &process.token,
-            "POST",
-            "/v1/agent/local-turns",
-            Some(&uncertain_request),
-            Duration::from_secs(120),
-        )
-        .unwrap();
-        assert_eq!(uncertain_turn["status"], "awaiting_local_tools");
-        // Fault fixture: model the durable ledger state left when a provider call's
-        // outcome cannot be established. This does not simulate the provider failure
-        // transition; it verifies host/sidecar restart behavior for a persisted uncertain row.
-        let connection = rusqlite::Connection::open(&database_path).unwrap();
-        connection
-            .execute(
-                "UPDATE local_agent_steps SET state='uncertain', output_nonce=NULL, response_json=NULL \
-                 WHERE session_id=?1 AND turn_id=?2 AND step_index=0",
-                ["host-verify-session", "host-verify-uncertain"],
-            )
-            .unwrap();
-        drop(connection);
-        assert_eq!(
-            local_agent_step_states(
-                &database_path,
-                "host-verify-session",
-                "host-verify-uncertain"
-            ),
-            vec![(0, "uncertain".to_string())]
-        );
-
-        process.child.kill().unwrap();
-        let _ = process.child.wait();
-        let mut process = spawn_local_agent(&executable, &database_path, &signing_key).unwrap();
-        let status = local_agent_request(
-            process.port,
-            &process.token,
-            "GET",
-            "/v1/agent/local-status",
-            None,
-            Duration::from_secs(4),
-        )
-        .unwrap();
-        assert_eq!(status["cloudFallback"], false);
-        assert_eq!(
-            local_agent_step_states(
-                &database_path,
-                "host-verify-session",
-                "host-verify-uncertain"
-            ),
-            vec![(0, "uncertain".to_string())],
-            "starting the sidecar must not re-run an uncertain model step"
-        );
-        let uncertain_replay = local_agent_request(
-            process.port,
-            &process.token,
-            "POST",
-            "/v1/agent/local-turns",
-            Some(&uncertain_request),
-            Duration::from_secs(10),
-        )
-        .unwrap_err();
-        assert_eq!(uncertain_replay.code, "LOCAL_AGENT_REQUEST_REJECTED");
-        assert_eq!(
-            local_agent_step_states(
-                &database_path,
-                "host-verify-session",
-                "host-verify-uncertain"
-            ),
-            vec![(0, "uncertain".to_string())]
-        );
-
         stop_local_agent_process(&mut process);
         assert!(process.child.try_wait().unwrap().is_some());
         std::fs::remove_dir_all(root).unwrap();

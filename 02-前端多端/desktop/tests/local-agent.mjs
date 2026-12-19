@@ -12,12 +12,12 @@ const { modelFailure } = await import(modelConsentPath);
 
 const modelStatus = {
   configured: true,
-  provider: "ollama",
-  model: "qwen2.5:7b",
-  region: "local",
+  provider: "deepseek",
+  model: "deepseek-flash",
+  region: "global",
   requiresExplicitConsent: true,
   executionAuthorized: false,
-  availability: "ready",
+  availability: "configured",
   cloudFallback: false,
 };
 const expiresAt = () => new Date(Date.now() + 60_000).toISOString();
@@ -54,15 +54,14 @@ const completed = (sessionId, turnId, answer = "已找到素材") => ({
 
 {
   const states = [
-    [{ ...modelStatus }, "ready", "已就绪 · qwen2.5:7b"],
-    [{ ...modelStatus, configured: false, availability: "ollama_unavailable" }, "ollama_unavailable", "Ollama 未运行"],
-    [{ ...modelStatus, configured: false, availability: "model_not_installed" }, "model_not_installed", "模型未安装"],
+    [{ ...modelStatus }, "configured", "云端模型已配置 · deepseek-flash"],
+    [{ ...modelStatus, configured: false, availability: "sidecar_unavailable" }, "sidecar_unavailable", "本机 Agent 服务不可用"],
   ];
   for (const [status, expectedState, expectedLabel] of states) {
     const view = localAgentStatusView(status);
     assert.equal(view.availability, expectedState);
     assert.equal(view.label, expectedLabel);
-    assert.equal(view.ready, expectedState === "ready");
+    assert.equal(view.ready, expectedState === "configured");
   }
   assert.equal(localAgentStatusView(null, false).ready, false);
   assert.equal(shouldShowLocalAgentAdapterNotice('native', true), false, 'runtime health is shown by model.status when the native adapter exists');
@@ -71,24 +70,7 @@ const completed = (sessionId, turnId, answer = "已找到素材") => ({
 }
 
 {
-  const base = {
-    startTurn: async () => { throw new Error("not used"); },
-    submitResults: async () => { throw new Error("not used"); },
-  };
-  const make = (catalog) => createLocalAgentService({
-    transport: { ...base, status: async () => modelStatus, listLocalModels: async () => catalog },
-    executeTool: async () => ({}), prepareAction: async () => { throw new Error("not used"); },
-    confirmAction: async () => { throw new Error("not used"); }, confirmModelUse: async () => false,
-  });
-  assert.deepEqual(await make({ available: true, models: ["qwen2.5:7b", "llama3.1:8b"] }).model.listLocalModels(), {
-    available: true, models: ["qwen2.5:7b", "llama3.1:8b"],
-  });
-  await assert.rejects(make({ available: true, models: ["https://attacker.invalid"] }).model.listLocalModels(), { code: "LOCAL_AGENT_CONTRACT_MISMATCH" });
-  await assert.rejects(make({ available: false, models: ["qwen2.5:7b"] }).model.listLocalModels(), { code: "LOCAL_AGENT_CONTRACT_MISMATCH" });
-}
-
-{
-  for (const unavailable of ["ollama_unavailable", "model_not_installed", "sidecar_unavailable"]) {
+  for (const unavailable of ["sidecar_unavailable"]) {
     let starts = 0;
     const service = createLocalAgentService({
       transport: {
