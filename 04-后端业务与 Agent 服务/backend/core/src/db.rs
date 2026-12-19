@@ -31,36 +31,10 @@ impl Store {
             tx.pragma_update(None, "user_version", 1)?;
             tx.commit()?;
         }
-        if version <= 1 {
-            let tx = c.transaction()?;
-            tx.execute_batch(
-                "CREATE TABLE IF NOT EXISTS quarantine_items(\
-                    id TEXT PRIMARY KEY, media_id TEXT NOT NULL, name TEXT NOT NULL,\
-                    bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, quarantine_path TEXT NOT NULL,\
-                    state TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL\
-                );\
-                CREATE INDEX IF NOT EXISTS quarantine_state_created ON quarantine_items(state, created_at);\
-                CREATE TABLE IF NOT EXISTS quarantine_actions(\
-                    id TEXT PRIMARY KEY, quarantine_id TEXT NOT NULL REFERENCES quarantine_items(id),\
-                    expires_at TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL\
-                );\
-                PRAGMA user_version=2;",
-            )?;
-            tx.commit()?;
-        }
         if version <= 2 {
+            // 已移除本机文件操作功能；升级旧库占用版本号以保持连续迁移路径。
             let tx = c.transaction()?;
-            tx.execute_batch(
-                "CREATE TABLE IF NOT EXISTS file_action_previews(\
-                    id TEXT PRIMARY KEY, tool TEXT NOT NULL, media_id TEXT NOT NULL,\
-                    source_path TEXT NOT NULL, destination_path TEXT NOT NULL,\
-                    source_fingerprint TEXT NOT NULL, source_sha256 TEXT NOT NULL,\
-                    expires_at_ms INTEGER NOT NULL, state TEXT NOT NULL,\
-                    created_at TEXT NOT NULL, receipt TEXT\
-                );\
-                CREATE INDEX IF NOT EXISTS file_action_state_expiry ON file_action_previews(state,expires_at_ms);\
-                PRAGMA user_version=3;",
-            )?;
+            tx.pragma_update(None, "user_version", 3)?;
             tx.commit()?;
         }
         if version <= 3 {
@@ -249,7 +223,7 @@ mod migration_tests {
     use tempfile::TempDir;
 
     #[test]
-    fn version_one_database_migrates_additive_quarantine_tables() {
+    fn version_one_database_migrates_to_current_version() {
         let temp = TempDir::new().unwrap();
         let root = temp.path().canonicalize().unwrap();
         std::fs::create_dir_all(&root).unwrap();
@@ -266,13 +240,15 @@ mod migration_tests {
         let version: i32 = connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        let table_count: i64 = connection.query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('quarantine_items','quarantine_actions','file_action_previews','card_labels')",
-            [],
-            |row| row.get(0),
-        ).unwrap();
+        let table_count: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='card_labels'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(version, 4);
-        assert_eq!(table_count, 4);
+        assert_eq!(table_count, 1);
     }
 
     #[test]

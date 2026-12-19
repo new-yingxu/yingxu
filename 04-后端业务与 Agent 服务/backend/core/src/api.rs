@@ -116,15 +116,10 @@ arg!(AgentTool {
     tool: String,
     arguments: Value
 });
-arg!(QuarantineId { item_id: String });
 arg!(CardLabel {
     mount_key: String,
     name: String,
     note: String
-});
-arg!(QuarantineAction {
-    action_id: String,
-    accepted: bool
 });
 arg!(Empty {});
 
@@ -160,7 +155,7 @@ impl Engine {
     fn call(&self, method: &str, p: Value) -> CoreResult<Value> {
         match method {
             "health" => Ok(
-                json!({"service":"yingxu-local-core","version":env!("CARGO_PKG_VERSION"),"protocolVersion":PROTOCOL_VERSION,"databaseVersion":4,"capabilities":{"localBackup":true,"persistentQueue":true,"multiTarget":true,"transferToRecovery":true,"history":true,"replicaAudit":true,"restore":true,"delivery":true,"agentProvider":false,"cloudConnection":false,"photoSignals":true,"photoThumbnails":true,"rawDecode":false,"rawPreview":true,"videoMetadata":true,"videoFrameExtraction":"optional_ffmpeg","videoQualityModel":false,"netdiskUpload":false,"quarantine":true,"agentFileActionPreview":true,"cardLabels":true}}),
+                json!({"service":"yingxu-local-core","version":env!("CARGO_PKG_VERSION"),"protocolVersion":PROTOCOL_VERSION,"databaseVersion":4,"capabilities":{"localBackup":true,"persistentQueue":true,"multiTarget":true,"transferToRecovery":true,"history":true,"replicaAudit":true,"restore":true,"delivery":true,"agentProvider":false,"cloudConnection":false,"photoSignals":true,"photoThumbnails":true,"rawDecode":false,"rawPreview":true,"videoMetadata":true,"videoFrameExtraction":"optional_ffmpeg","videoQualityModel":false,"netdiskUpload":false,"cardLabels":true}}),
             ),
             "volumes.list" => {
                 let _: Empty = decode(p)?;
@@ -263,22 +258,6 @@ impl Engine {
                 self.review_media(&a.media_id, &a.state, &a.note, a.confirmed)
             }
             "library.duplicates" => value(self.duplicate_candidates()?),
-            "quarantine.stage" => {
-                let a: MediaId = decode(p)?;
-                self.quarantine_candidate(&a.media_id)
-            }
-            "quarantine.list" => {
-                let _: Empty = decode(p)?;
-                value(self.quarantine_list()?)
-            }
-            "quarantine.prepareCleanup" => {
-                let a: QuarantineId = decode(p)?;
-                self.quarantine_prepare_cleanup(&a.item_id)
-            }
-            "quarantine.confirmCleanup" => {
-                let a: QuarantineAction = decode(p)?;
-                self.quarantine_confirm_cleanup(&a.action_id, a.accepted)
-            }
             "settings.get" => self.store.get("settings", "preferences"),
             "settings.update" => self.update_settings(p),
             "settings.reset" => {

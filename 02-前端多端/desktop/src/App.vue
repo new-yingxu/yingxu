@@ -4,7 +4,6 @@ import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import ScanSummary from "./components/ScanSummary.vue";
 import NetdiskPanel from "./components/NetdiskPanel.vue";
 import ModelConsent from "./components/ModelConsent.vue";
-import AgentLocalFileActions from "./components/AgentLocalFileActions.vue";
 import CloudModelSettings from "./components/CloudModelSettings.vue";
 import TrayAgentPanel from "./components/TrayAgentPanel.vue";
 import AgentActionCard from "./components/AgentActionCard.vue";
@@ -432,13 +431,6 @@ const activeAgentConversation = computed(() => agentConversations.value.find((it
 const agentModelValue = computed(() => agentModelSelection(agentModelConfig.value));
 const agentModelLabel = computed(() => agentModelDisplayLabel(agentModelConfig.value));
 const agentCanSend = computed(() => !activeAgentConversation.value?.unresolved && canSendAgent(agentModelConfig.value, agentSelectedModel.value));
-const latestAgentMatches = computed(() => {
-  for (let index = agentMessages.value.length - 1; index >= 0; index -= 1) {
-    const message = agentMessages.value[index];
-    if (message.role === "assistant" && message.reply?.matches.length) return message.reply.matches;
-  }
-  return [];
-});
 const settings = reactive<AppSettings>({
   theme: "light",
   startOnLogin: true,
@@ -3392,17 +3384,11 @@ function baiduTaskStateLabel(state: string) {
                   <div class="panel-heading agent-model-heading">
                     <div>
                       <h3>Agent 与模型</h3>
-                      <p>配置云端模型与本机文件操作；密钥仅保存在本机凭据文件，云端请求发送前仍需逐次确认。</p>
+                      <p>配置云端模型；密钥仅保存在本机凭据文件，云端请求发送前仍需逐次确认。</p>
                     </div>
                   </div>
                   <div class="agent-model-stack">
                     <CloudModelSettings :service="api.modelProviderConfig" @updated="refreshAgentModelChoices" />
-                    <AgentLocalFileActions
-                      v-if="api.fileActions"
-                      :service="api.fileActions"
-                      :matches="latestAgentMatches"
-                      :demo="isMock"
-                    />
                   </div>
                 </section>
                 <section id="quality" class="panel settings-section">
