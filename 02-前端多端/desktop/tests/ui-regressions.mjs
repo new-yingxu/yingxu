@@ -50,4 +50,4 @@ assert.match(app, /const canUseBaidu = computed\(\(\) => !!api\.netdisk\)/);
 assert.match(app, /:api="api\.netdisk"/);
 assert.match(app, /授权后可上传已校验的备份副本/);
 assert.match(styles, /\.native-home-lower\{column-gap:9px;row-gap:9px\}/);
-assert.match(styles, /\.naming-preset-row\{border-top:0!important\}/);
+assert.doesNotMatch(app, /id="naming"/, "设置页已移除命名与智能整理分区");

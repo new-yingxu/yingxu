@@ -260,7 +260,6 @@ body{min-width:0}
 @media(max-width:560px){.native-home-summary{padding:16px}.native-overview-heading{align-items:flex-start;flex-direction:column}.native-metrics{justify-content:space-between;padding-inline:0}.native-metrics span{min-width:0;flex:1}.native-task{gap:8px}.native-task-status .state-pill{max-width:94px;overflow:hidden;text-overflow:ellipsis}.update-section>.panel-heading{align-items:flex-start}.update-current-row{align-items:flex-start}}
 .library-empty-state{grid-column:1/-1;width:100%;min-height:360px}
 .chat-panel{padding-bottom:8px}
-.naming-preset-row{border-top:0!important}
 
 .preset-editor{max-height:calc(100vh - 32px);overflow:auto}
 .preset-editor>#preset-name{width:100%}

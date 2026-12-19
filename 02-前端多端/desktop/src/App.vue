@@ -3285,7 +3285,6 @@ function baiduTaskStateLabel(state: string) {
               <nav class="panel settings-nav">
                 <a href="#general">通用</a
                 ><a href="#backup-settings">备份与校验</a
-                ><a href="#naming">命名与 AI</a
                 ><a href="#agent-model">Agent 与模型</a><a href="#quality">质量分析</a
                 ><a href="#cloud">百度网盘</a
                 ><a href="#updates">版本更新</a>
@@ -3431,24 +3430,6 @@ function baiduTaskStateLabel(state: string) {
                         >
                       </div>
                     </div>
-                  </div>
-                </section>
-                <section id="naming" class="panel settings-section">
-                  <div class="panel-heading">
-                    <div>
-                      <h3>命名与智能整理</h3>
-                    </div>
-                  </div>
-                  <div class="setting-row naming-preset-row">
-                    <span
-                      ><b>当前命名预设</b
-                      ><small>{{
-                        presets.find((p) => p.isDefault)?.pattern ||
-                        "日期 / 事件 / 设备"
-                      }}</small></span
-                    ><button class="text-button" @click="setPage('presets')">
-                      管理预设
-                    </button>
                   </div>
                 </section>
                 <section id="agent-model" class="settings-section agent-model-section">
